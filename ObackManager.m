@@ -64,7 +64,7 @@
 // [构建标记] 人工标签写在这里，**commit 短哈希由 CI 自动追加**（.github/workflows/build.yml 的
 // "Patch package version with git hash" 步骤会把本行改写成 @"<标签>+<短哈希>"），故不必手改哈希。
 // 日志开启时打印，用于一锤定音确认装的是哪个代码版本（解决"装的是不是最新"的争议）。
-#define OBACK_BUILD_TAG @"settings-label2"
+#define OBACK_BUILD_TAG @"batch1"
 
 // [v11] 内存 ring buffer：OBLog 同步写入，供「App 内弹窗看日志」用，彻底绕开 roothide 沙盒文件隔离
 // （App 进程写 /var/mobile/*.log 实际落在自身容器，Filza/设置面板读的是另一容器视图，导致日志时有时无）。
@@ -336,8 +336,34 @@ static void *kObackNavKey = &kObackNavKey;   // 把 pan 所属的 UINavigationCo
 // 我们的边缘 pan 挂在内层 nav.view 上（UIKit 让最深层视图先收到触摸），按内层判定「栈只有 1 个 → 不可 pop」
 // 直接 return NO ⇒ 从设置首页点进的各 App 设置页完全没反应；而继续往下钻的页面(通用/关于本机等)内层栈 ≥2 ⇒ 正常。
 // 系统原生返回的做法正是「内层不可 pop 就沿父链向上找可 pop 的外层」，此处复刻该行为。
-// 仅本次手势期间写入（shouldBegin 解析、手势结束清空），ASSIGN 不持有。
+// 仅本次手势期间写入（shouldBegin 解析、手势结束清空）。[batch1] 经 ObackWeakBox 弱引用存储，不持有、不悬垂。
 static void *kObackPopNavKey = &kObackPopNavKey;
+
+// [batch1] 关联对象弱引用盒：kObackNavKey / kObackPopNavKey 原用 OBJC_ASSOCIATION_ASSIGN，
+// pan 寿命长于 nav（nav.view 被快照/别处持有、或 popNav 是外层 nav 先释放）时读出的是悬垂指针。
+// 改为 RETAIN 一个盒子，盒子内部用 objc_storeWeak 零化弱引用（MRC 可用）——nav 释放后读到 nil。
+@interface ObackWeakBox : NSObject { id _obj; }
+- (id)obj;
+- (void)setObj:(id)o;
+@end
+@implementation ObackWeakBox
+- (id)obj { return objc_loadWeak(&_obj); }
+- (void)setObj:(id)o { objc_storeWeak(&_obj, o); }
+- (void)dealloc { objc_storeWeak(&_obj, nil); [super dealloc]; }
+@end
+static void OBSetWeakAssoc(id host, const void *key, id value) {
+    if (!host) return;
+    if (!value) { objc_setAssociatedObject(host, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }
+    ObackWeakBox *b = [[ObackWeakBox alloc] init];
+    [b setObj:value];
+    objc_setAssociatedObject(host, key, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [b release];
+}
+static id OBGetWeakAssoc(id host, const void *key) {
+    if (!host) return nil;
+    id b = objc_getAssociatedObject(host, key);
+    return [b isKindOfClass:[ObackWeakBox class]] ? [(ObackWeakBox *)b obj] : nil;
+}
 // [2026-08-09] kYieldActiveKey 机制已彻底移除（多次引发回归），声明一并删除——无任何引用。
 static void *kDiagLastLogKey = &kDiagLastLogKey;  // 双返回诊断：同一 window 日志节流（每 2s 最多打一次手势清单）
 static void *kObackSuppressedPansKey = &kObackSuppressedPansKey;  // [A'] 本次接管期间被临时禁用的对手返回手势（NSHashTable 弱引用）
@@ -1302,7 +1328,7 @@ static const NSUInteger kOBEnumMaxNodes = 4000;
         pan.delaysTouchesBegan   = NO;
         pan.edges = edges[i];
         objc_setAssociatedObject(pan, kPanKindKey, @"nav", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(pan, kObackNavKey, nav, OBJC_ASSOCIATION_ASSIGN);  // 绑定所属 nav，gesture 判定/驱动时直接读，不依赖容器枚举
+        OBSetWeakAssoc(pan, kObackNavKey, nav);  // 绑定所属 nav，gesture 判定/驱动时直接读，不依赖容器枚举
         [navView addGestureRecognizer:pan];
         [pans addObject:pan];
     }
@@ -1329,10 +1355,13 @@ static const NSUInteger kOBEnumMaxNodes = 4000;
     // 性能：同一 window 1.5s 内不重复全树遍历（windowBecameKey / 已挂载重链可能密集触发）。
     // [2026-09-16 watchdog 修复②] 由 0.5s 提到 1.5s：链接是持久关系，不必高频重扫；
     // 超大视图树(设置 App)在快速连续 push/pop 时曾被反复触发，是本次崩溃的放大因素。
-    static NSTimeInterval __lastLinkTS = 0;
+    // [batch1] 节流时间戳改挂在 window 上：旧实现是函数内 static（所有 window 共用），
+    // 第二个 window 在 1.5s 内变 key 会被整轮跳过、永不链接（与注释「同一 window」不符）。
+    static void *kObLinkTSKey = &kObLinkTSKey;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if (now - __lastLinkTS < 1.5) return;
-    __lastLinkTS = now;
+    NSNumber *lastTS = objc_getAssociatedObject(win, kObLinkTSKey);
+    if (lastTS && now - [lastTS doubleValue] < 1.5) return;
+    objc_setAssociatedObject(win, kObLinkTSKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSArray *pans = objc_getAssociatedObject(win, kPanKey);
     if (![pans isKindOfClass:[NSArray class]] || pans.count == 0) {
         OBLog(@"linkNav: 本 window 无 Oback pan，跳过链接"); return;
@@ -1364,11 +1393,8 @@ static const NSUInteger kOBEnumMaxNodes = 4000;
             OBLog(@"linkNav: 跳过排除 nav（朋友圈等），保留原生 interactivePop");
             return;
         }
-        if ([ObackPreferences isLeftEdgeExcluded]) {
-            OBLog(@"linkNav: 左缘排除列表命中，保留系统原生 interactivePop (bid=%@)", NSBundle.mainBundle.bundleIdentifier);
-            return;
-        }
-        nav.interactivePopGestureRecognizer.enabled = NO;
+        // [batch1] 改走统一策略：左缘开关关闭 / 左缘排除时不再关原生返回，并还原此前我们关掉的
+        [self _obApplyNativePopPolicyForNav:nav];
         linked++;
     }];
     // 注：窗口内「其它边缘返回手势 / 系统 interactivePop」不再用 requireGestureRecognizerToFail: 显式枚举
@@ -1605,6 +1631,44 @@ static const NSUInteger kOBEnumMaxNodes = 4000;
     return [self _isExcludedViewController:nav.topViewController];
 }
 
+#pragma mark - [batch1] 原生 interactivePop 统一策略
+
+static void *kObackDisabledIpgKey = &kObackDisabledIpgKey;
+
+// 被 Oback 关掉的原生 interactivePop（弱引用表；ipg 随 nav 释放自动出表）。只还原「我们关的」：
+// App 自己事先关掉的 ipg（enabled 已为 NO）不会入表，也就不会被我们误开。
+- (NSHashTable *)_obDisabledIpgTable {
+    NSHashTable *t = objc_getAssociatedObject(self, kObackDisabledIpgKey);
+    if (!t) {
+        t = [NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(self, kObackDisabledIpgKey, t, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return t;
+}
+
+// 只有 Oback 真的会接管左缘时才需要关掉原生左滑：允许本 App + 左缘开关开 + 未命中左缘排除。
+// 旧逻辑只看 isLeftEdgeExcluded ⇒ 用户关掉「左边缘返回」后，原生左滑也被关，左滑彻底失效。
+- (BOOL)_obShouldDisableNativeLeftPop {
+    if (![ObackPreferences isAllowed]) return NO;
+    if (![ObackPreferences params].leftEnabled) return NO;
+    if ([ObackPreferences isLeftEdgeExcluded]) return NO;
+    return YES;
+}
+
+- (void)_obApplyNativePopPolicyForNav:(UINavigationController *)nav {
+    if (!nav) return;
+    UIGestureRecognizer *ipg = nav.interactivePopGestureRecognizer;
+    if (!ipg) return;
+    NSHashTable *t = [self _obDisabledIpgTable];
+    if ([self _obShouldDisableNativeLeftPop]) {
+        if (ipg.enabled) { ipg.enabled = NO; [t addObject:ipg]; }
+    } else if ([t containsObject:ipg]) {
+        ipg.enabled = YES;
+        [t removeObject:ipg];
+        OBLog(@"[batch1] 还原原生 interactivePop (nav=%@)", NSStringFromClass([nav class]));
+    }
+}
+
 #pragma mark - UIGestureRecognizerDelegate
 
 // 只在"落在边缘 + 可返回 + 不在黑名单"时，手势才接管，否则放行给 App 自身
@@ -1703,7 +1767,7 @@ static const NSUInteger kOBEnumMaxNodes = 4000;
     UINavigationController *nav = nil;
     UIViewController *top = nil;
     if ([kind isEqualToString:@"nav"]) {
-        nav = objc_getAssociatedObject(pan, kObackNavKey);
+        nav = OBGetWeakAssoc(pan, kObackNavKey);
         top = nav.topViewController;
     }
     if (edge == ObackEdgeLeft && [kind isEqualToString:@"nav"]) {
@@ -1811,7 +1875,14 @@ static const NSUInteger kOBEnumMaxNodes = 4000;
                   NSStringFromClass([popNav class]), NSStringFromClass([nav class]),
                   (unsigned long)nav.viewControllers.count);
         }
-        objc_setAssociatedObject(pan, kObackPopNavKey, popNav, OBJC_ASSOCIATION_ASSIGN);
+        // [batch1] 转场进行中（push/pop 动画尚未结束）不接管：系统原生 ipg 本身会拒绝这种情况，
+        // 我们直接驱动 handleNavigationTransition: / popViewControllerAnimated: 绕过了它的判断 ⇒
+        // push 后 0.3s 内起滑会在转场中途二次介入，导致导航栏错乱 / 栈与界面不一致。
+        if (popNav.transitionCoordinator != nil || nav.transitionCoordinator != nil) {
+            OBLog(@"shouldBegin(nav)=NO (nav 转场进行中，等动画结束)");
+            return NO;
+        }
+        OBSetWeakAssoc(pan, kObackPopNavKey, popNav);
         // 即时禁用系统原生 interactivePop：微信等 App 在 viewDidAppear 后会把
         // interactivePopGestureRecognizer.enabled 重新置 YES，linkNav 的禁用被绕过 →
         // 原生边缘返回与我们的 pan 同时驱动同一 _UINavigationInteractiveTransition → 双返回。
@@ -1822,10 +1893,9 @@ static const NSUInteger kOBEnumMaxNodes = 4000;
         // 原生手势永久关闭（全工程零处置回 YES，构造上无恢复路径）⇒ 左缘返回失效、右缘正常。
         // 右缘不依赖 ipg（ipg 是 edges=Left 的屏幕边缘手势）⇒ 对右缘零影响；
         // 未开左缘排除的 App 条件恒真 ⇒ 行为逐字节不变。
-        if (![ObackPreferences isLeftEdgeExcluded]) {
-            nav.interactivePopGestureRecognizer.enabled = NO;
-            if (popNav != nav) popNav.interactivePopGestureRecognizer.enabled = NO;   // 双层 nav：外层原生返回也必须压死，防双返回
-        }
+        // [batch1] 统一策略（另含 leftEnabled 判定：用户关掉「左边缘返回」时右缘滑动不再顺手关掉原生左滑）
+        [self _obApplyNativePopPolicyForNav:nav];
+        if (popNav != nav) [self _obApplyNativePopPolicyForNav:popNav];   // 双层 nav：外层原生返回也必须压死，防双返回
         if (edge == ObackEdgeRight) {
             self.currentParallaxToView = NO;
             self.rightSimplePop = YES;   // 右缘：非交互 pop（松手提交才 popViewControllerAnimated:，零空白/不破坏导航栏/不进自定义转场）
@@ -1851,6 +1921,33 @@ static const NSUInteger kOBEnumMaxNodes = 4000;
         }
     } else {
         if (top.presentingViewController != nil) {
+            // [batch1] 尊重 App 对「能否关闭」的声明，与系统下滑关闭 sheet 的规则一致：
+            //   ① 转场进行中 / 正在 dismiss → 不接管（防连滑两次 dismiss）；
+            //   ② UIAlertController → 不接管（绕过按钮 handler 直接关掉会让 App 逻辑卡住）；
+            //   ③ isModalInPresentation（top 或被 present 的根）→ 不接管（编辑页等，防丢未保存内容）；
+            //   ④ presentationController.delegate 的 presentationControllerShouldDismiss: 返回 NO → 不接管。
+            UIViewController *presRoot = top;
+            NSUInteger prDepth = 0;
+            while (presRoot.parentViewController && prDepth++ < kOBVCMaxChainDepth) presRoot = presRoot.parentViewController;
+            if (top.transitionCoordinator != nil || presRoot.isBeingDismissed || presRoot.isBeingPresented) {
+                OBLog(@"shouldBegin(modal)=NO (弹窗转场进行中)");
+                return NO;
+            }
+            if ([presRoot isKindOfClass:[UIAlertController class]]) {
+                OBLog(@"shouldBegin(modal)=NO (UIAlertController 不接管)");
+                return NO;
+            }
+            if (top.isModalInPresentation || presRoot.isModalInPresentation) {
+                OBLog(@"shouldBegin(modal)=NO (isModalInPresentation，App 禁止关闭)");
+                return NO;
+            }
+            UIPresentationController *pc = presRoot.presentationController;
+            id<UIAdaptivePresentationControllerDelegate> pcd = pc.delegate;
+            if (pcd && [pcd respondsToSelector:@selector(presentationControllerShouldDismiss:)] &&
+                ![pcd presentationControllerShouldDismiss:pc]) {
+                OBLog(@"shouldBegin(modal)=NO (presentationControllerShouldDismiss=NO)");
+                return NO;
+            }
             self.currentParallaxToView = NO;  // modal dismiss（方案B 自定义，只移 sheet）
         } else if (nav && nav.viewControllers.count > 1) {
             // 有 nav 可返回：左缘/右缘都 defer 给 nav.view 上对应的边缘 pan 接管。
@@ -2072,7 +2169,7 @@ static const NSUInteger kOBEnumMaxNodes = 4000;
 - (void)triggerTransitionInWindow:(UIWindow *)win withPan:(UIPanGestureRecognizer *)pan {
     // 优先用 shouldBegin 阶段已解析并写入 pan 的 kObackNavKey（QQ/TIM 全屏 pan 等 window pan 也在此写入，
     // 绕过 topMost 枚举——QQ 抽屉/聊天自定义容器下 topMost 只拿到 DrawerViewController 导致 nav=nil 不 pop）。
-    UINavigationController *boundNav = objc_getAssociatedObject(pan, kObackNavKey);
+    UINavigationController *boundNav = OBGetWeakAssoc(pan, kObackNavKey);
     UINavigationController *nav = [self _popNavForPan:pan];   // 双层 nav 时取真正可 pop 的外层
     UIViewController *top = nil;
     if (boundNav) top = boundNav.topViewController;           // top 始终是「可见页面」(内层 nav 的 top)
@@ -2548,7 +2645,7 @@ shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
     _fallbackBackFired = NO;
     // 边缘 pan(kind=nav) 的本次解析结果也要清：下一轮手势重新判定（页面已变，外层栈可能已 pop）。
     if ([objc_getAssociatedObject(pan, kPanKindKey) isEqualToString:@"nav"]) {
-        objc_setAssociatedObject(pan, kObackPopNavKey, nil, OBJC_ASSOCIATION_ASSIGN);
+        OBSetWeakAssoc(pan, kObackPopNavKey, nil);
     }
 }
 
@@ -3446,9 +3543,9 @@ static BOOL _obDiagArenaAllowed(void) {
 // 没有（单层 nav 的普通 App）则回退到 pan 绑定的 kObackNavKey —— 与旧行为完全一致。
 - (UINavigationController *)_popNavForPan:(UIPanGestureRecognizer *)pan {
     if (!pan) return nil;
-    UINavigationController *popNav = objc_getAssociatedObject(pan, kObackPopNavKey);
+    UINavigationController *popNav = OBGetWeakAssoc(pan, kObackPopNavKey);
     if (popNav && [popNav isKindOfClass:[UINavigationController class]]) return popNav;
-    return objc_getAssociatedObject(pan, kObackNavKey);
+    return OBGetWeakAssoc(pan, kObackNavKey);
 }
 
 #pragma mark - [兜底返回 2026-09-27] nav 不可 pop 的页面上，用左缘手势触发左上角「返回 / 关闭」按钮
