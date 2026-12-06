@@ -62,7 +62,9 @@ jobs:
       - name: Patch package version with git hash
         run: |
           OBACK_HASH=$(git rev-parse --short=7 HEAD 2>/dev/null || echo dev)
-          sed -i '' "s|^Version:.*|Version: 0.1.0+$OBACK_HASH|" control
+          # [batch2] 版本号单调递增：dpkg 按段比较，纯 hash 后缀无序，新构建可能被判为「更旧」→ 不提示更新/报降级。
+          #          中段改用 GitHub run_number（每次构建 +1），hash 仍保留作识别。
+          sed -i '' "s|^Version:.*|Version: 0.1.${GITHUB_RUN_NUMBER}+$OBACK_HASH|" control
           echo "Patched control Version -> $(grep '^Version:' control)"
           # [2026-08-26 T3] 构建标记自动注入 commit 短哈希：保留源码里的人工标签，追加 +<hash>。
           # 这样 deb 永远自报自己是哪个 commit，不再依赖手改 OBACK_BUILD_TAG（历次装错版本的根源）。

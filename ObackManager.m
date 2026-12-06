@@ -64,7 +64,7 @@
 // [构建标记] 人工标签写在这里，**commit 短哈希由 CI 自动追加**（.github/workflows/build.yml 的
 // "Patch package version with git hash" 步骤会把本行改写成 @"<标签>+<短哈希>"），故不必手改哈希。
 // 日志开启时打印，用于一锤定音确认装的是哪个代码版本（解决"装的是不是最新"的争议）。
-#define OBACK_BUILD_TAG @"batch1"
+#define OBACK_BUILD_TAG @"batch2"
 
 // [v11] 内存 ring buffer：OBLog 同步写入，供「App 内弹窗看日志」用，彻底绕开 roothide 沙盒文件隔离
 // （App 进程写 /var/mobile/*.log 实际落在自身容器，Filza/设置面板读的是另一容器视图，导致日志时有时无）。
@@ -102,17 +102,18 @@ static BOOL _obLogWasOn = NO;   // 跟踪上次开关状态，用于「关→开
 
 // [P1] debugLog 开关状态微缓存：避免每条日志都读盘整个 plist（见 OBLog 内使用）
 static BOOL __obLogEnabledCache = NO;            // 缓存的开关值
-static NSTimeInterval __obLogEnabledCacheTS = 0;  // 缓存时间戳（timeIntervalSinceReferenceDate）
-#define OB_LOG_ENABLED_TTL 0.3                     // 缓存窗口(秒)：少读盘 vs 开关近即时生效
+static NSUInteger __obLogEnabledGen = 0;          // [batch2] 缓存对应的偏好代数（替代 0.3s TTL：日志关着时热路径零读盘）
 
 // [hotpath-guard1] 热路径廉价门控：OBLog 是**函数内部**才判开关，参数求值(拼字符串 / 遍历 nav 栈)
 // 在调用前就已发生。日志关着时用它跳过这些构造；与 OBLog 共用 0.3s 微缓存，不引入额外读盘。
 static BOOL OBLogEnabled(void) {
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if ((now - __obLogEnabledCacheTS) < OB_LOG_ENABLED_TTL) return __obLogEnabledCache;
+    // [batch2] 按偏好代数失效：面板拨开关会广播 prefsChanged ⇒ 下一条日志即生效；
+    // 未变更时只比较一个整数，不再每 0.3s 读 3 个 plist + stat。
+    NSUInteger gen = [ObackPreferences prefsGeneration];
+    if (gen == __obLogEnabledGen) return __obLogEnabledCache;
     BOOL en = [ObackPreferences debugLogEnabledLive];
     __obLogEnabledCache = en;
-    __obLogEnabledCacheTS = now;
+    __obLogEnabledGen = gen;
     return en;
 }
 
@@ -1875,6 +1876,18 @@ static void *kObackDisabledIpgKey = &kObackDisabledIpgKey;
                   NSStringFromClass([popNav class]), NSStringFromClass([nav class]),
                   (unsigned long)nav.viewControllers.count);
         }
+        // [batch2] 尊重 App「本页禁止返回」的显式声明：导航栏可见、hidesBackButton=YES 且左侧没有任何按钮
+        // ⇒ 页面上根本没有返回入口（支付确认 / 考试 / 引导流程等）。系统原生左滑此时同样不触发。
+        // 只认这一种明确组合：自定义 leftBarButtonItem（常见的自绘返回）不受影响。
+        {
+            UIViewController *popTop = popNav.topViewController;
+            UINavigationController *barNav = popTop.navigationController ? popTop.navigationController : popNav;
+            UINavigationItem *item = popTop.navigationItem;
+            if (!barNav.isNavigationBarHidden && item.hidesBackButton && item.leftBarButtonItems.count == 0) {
+                OBLog(@"shouldBegin(nav)=NO (hidesBackButton 且无左侧按钮：本页禁止返回)");
+                return NO;
+            }
+        }
         // [batch1] 转场进行中（push/pop 动画尚未结束）不接管：系统原生 ipg 本身会拒绝这种情况，
         // 我们直接驱动 handleNavigationTransition: / popViewControllerAnimated: 绕过了它的判断 ⇒
         // push 后 0.3s 内起滑会在转场中途二次介入，导致导航栏错乱 / 栈与界面不一致。
@@ -2747,17 +2760,11 @@ shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
 }
 
 // [R12 2026-09-18] arena 重活前的**廉价运行时门控**：调试日志关着时直接跳过全部遍历与字符串构造。
-// 复用 OBLog 的 0.3s 开关微缓存（同一组 static：__obLogEnabledCache / __obLogEnabledCacheTS /
-// OB_LOG_ENABLED_TTL）⇒ 本函数不引入额外读盘，命中缓存时为亚微秒级。
+// 复用 OBLog 的开关缓存（[batch2] 已改为按偏好代数失效）⇒ 本函数不引入额外读盘，命中缓存时为亚微秒级。
 // ⚠️ 仅在 OBACK_DIAG 下编译：未定义该宏时它没有任何调用者，留着会触发 -Wunused-function（-Werror 下即编译失败）。
 #ifdef OBACK_DIAG
 static BOOL _obDiagArenaAllowed(void) {
-    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if ((now - __obLogEnabledCacheTS) < OB_LOG_ENABLED_TTL) return __obLogEnabledCache;
-    BOOL en = [ObackPreferences debugLogEnabledLive];
-    __obLogEnabledCache = en;
-    __obLogEnabledCacheTS = now;
-    return en;
+    return OBLogEnabled();   // [batch2] 与 OBLog 共用代数缓存
 }
 #endif
 
@@ -3095,7 +3102,7 @@ static BOOL _obDiagArenaAllowed(void) {
 //    两者都关时直接 return（零开销）。
 - (void)_obDiagLogPopFirerForNav:(UINavigationController *)nav {
     if (!nav) return;
-    BOOL wantLog  = [ObackPreferences debugLogEnabledLive];
+    BOOL wantLog  = OBLogEnabled();   // [batch2] 走代数缓存，不再每次 pop 直读 3 个 plist
     BOOL wantHeal = [ObackPreferences exclusivePopEnabled];
     if (!wantLog && !wantHeal) return;
     UIWindow *win = nil;

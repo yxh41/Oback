@@ -110,6 +110,9 @@ static inline void oback_setGlobalPref(NSString *key, id value) {
                                         CFSTR("com.zlhkf.oback"));
     else       CFPreferencesSetAppValue((__bridge CFStringRef)key, NULL, CFSTR("com.zlhkf.oback"));
     CFPreferencesAppSynchronize(CFSTR("com.zlhkf.oback"));
+    // [batch2] 通知各注入进程偏好已变（tweak 侧缓存按代数失效，改完即生效，不再靠 2s 轮询）
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.zlhkf.oback.prefsChanged"), NULL, NULL, TRUE);
 }
 
 // 清空全部全局偏好（重置设置时使用）：三处候选全部写空 + 清 cfprefsd 域全部键。
@@ -134,4 +137,7 @@ static inline void oback_removeGlobalPrefs(void) {
         CFPreferencesSynchronize(app, users[i], hosts[i]);
     }
     CFPreferencesAppSynchronize(app);
+    // [batch2] 同 oback_setGlobalPref：广播变更
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.zlhkf.oback.prefsChanged"), NULL, NULL, TRUE);
 }

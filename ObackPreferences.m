@@ -92,16 +92,58 @@ static NSArray *obPrefsCandidatePaths(void) {
 #pragma mark - 合并偏好（候选文件按 mtime 取新 + cfprefsd + NSUserDefaults 域兜底，带短时缓存）
 
 static NSDictionary *__obMergedPrefs = nil;
-static NSTimeInterval __obMergedPrefsTS = 0;
-#define OB_MERGED_PREFS_TTL 2.0
+static NSUInteger __obMergedPrefsGen = 0;   // [batch2] 缓存对应的偏好代数（见 prefsGeneration）
+
+// [batch2] 偏好缓存失效改为「事件驱动 + 长兜底」，替代旧的 2s TTL 轮询：
+//   旧：_mergedPrefs 每 2s 在主线程重读（suite + 3 次 cfprefsd 同步 XPC + 3 个 plist + stat），
+//       OBLogEnabled 即使日志关着也每 0.3s 读 3 个 plist —— 都在手势热路径上。
+//   新：代数（generation）只在以下情况递增，缓存按代数失效：
+//     ① 设置面板写入后广播的 Darwin 通知 com.zlhkf.oback.prefsChanged（ObackPrefsBridge / _setObject: 发出）；
+//     ② 本进程回到前台（UIApplicationDidBecomeActiveNotification）——覆盖「PSSwitchCell 回调不可靠、没发通知」
+//        的情形：用户改完设置切回 App 即重读；
+//     ③ 兜底 OB_PREFS_FALLBACK_TTL 秒强制递增一次（防任何漏网写入通道）。
+#define OB_PREFS_CHANGED_NOTIFY "com.zlhkf.oback.prefsChanged"
+#define OB_PREFS_FALLBACK_TTL 15.0
+static NSUInteger __obPrefsGen = 1;
+static NSTimeInterval __obPrefsGenTS = 0;
+
+static void obPrefsChangedCallback(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                                   const void *object, CFDictionaryRef userInfo) {
+    __obPrefsGen++;
+}
+
+static void obEnsurePrefsObservers(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    (void *)&__obPrefsGen, obPrefsChangedCallback,
+                                    CFSTR(OB_PREFS_CHANGED_NOTIFY), NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    // 用字符串常量而非 UIApplicationDidBecomeActiveNotification 符号：本文件只依赖 Foundation。
+    // 返回的 observer token 进程内常驻，刻意不释放。
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"UIApplicationDidBecomeActiveNotification"
+                                                      object:nil queue:nil
+                                                  usingBlock:^(NSNotification *note) { __obPrefsGen++; }];
+}
 
 + (NSString *)_prefsDiagInfo {
     return __obPrefsDiag ? __obPrefsDiag : @"src=none gk=0 cfk=0 sk=0 fc=0";
 }
 
-+ (NSDictionary *)_mergedPrefs {
++ (NSUInteger)prefsGeneration {
+    obEnsurePrefsObservers();
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-    if (__obMergedPrefs && (now - __obMergedPrefsTS) < OB_MERGED_PREFS_TTL) {
+    if (now - __obPrefsGenTS >= OB_PREFS_FALLBACK_TTL) {
+        __obPrefsGen++;
+        __obPrefsGenTS = now;
+    }
+    return __obPrefsGen;
+}
+
++ (NSDictionary *)_mergedPrefs {
+    NSUInteger gen = [self prefsGeneration];
+    if (__obMergedPrefs && gen == __obMergedPrefsGen) {
         return __obMergedPrefs;
     }
     NSMutableDictionary *m = [NSMutableDictionary dictionary];
@@ -148,7 +190,7 @@ static NSTimeInterval __obMergedPrefsTS = 0;
     NSDictionary *result = [m copy];   // MRC: copy 返回 retained(+1)，交给静态持有
     [__obMergedPrefs release];
     __obMergedPrefs = result;
-    __obMergedPrefsTS = now;
+    __obMergedPrefsGen = gen;
     if (result.count == 0) {
         static BOOL __obPrefsWarned = NO;   // 每进程只报一次
         if (!__obPrefsWarned) {
@@ -182,6 +224,9 @@ static NSTimeInterval __obMergedPrefsTS = 0;
         if (value) g[key] = value; else [g removeObjectForKey:key];
         [g writeToFile:p atomically:YES];
     }
+    // [batch2] 广播变更：各进程的偏好缓存按代数失效（含本进程）
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR(OB_PREFS_CHANGED_NOTIFY), NULL, NULL, TRUE);
 }
 
 + (ObackParams *)params {
@@ -247,7 +292,7 @@ static NSTimeInterval __obMergedPrefsTS = 0;
 // ⚠️ 这是**隐藏熔断键，设置面板里没有对应开关**（用户要求面板保持精简）——日常无需关心，
 // 仅当「设置」App 因 Oback 注入出现异常时应急使用。
 // 熔断方式：Filza 编辑 /var/mobile/Library/Preferences/com.zlhkf.oback.plist，把 settingsAppEnabled
-// 置 0 → 约 2 秒（_mergedPrefs TTL）内停止接管手势；上滑杀掉设置 App 重开则彻底不装 hook。
+// 置 0 → 切回前台或最多 15 秒内（_mergedPrefs 代数缓存，见 prefsGeneration）停止接管手势；上滑杀掉设置 App 重开则彻底不装 hook。
 // 背景：Tweak.xm 的 %ctor 一律跳过 com.apple.* 系统进程（防系统 UI 异常），但用户需要在系统设置里
 // 也能用 Oback 的跟手返回，故对「设置」App 单独开洞，并由此键控制是否真正生效。
 // ⚠️ 直读全局文件、不走 _mergedPrefs / NSUserDefaults：本方法要在 %ctor（dylib 加载早期，
@@ -287,7 +332,7 @@ static NSTimeInterval __obMergedPrefsTS = 0;
     // 面板里勾得上却永远不生效属隐形规则，已按用户拍板删除；QQ/TIM 现与其他 App 完全一致，
     // 需要规避时由用户自行选用黑名单 / 左缘排除 / 无动画修复 / 按页排除（VC 类名）。
 
-    // 「设置」App 例外开关（key=settingsAppEnabled，默认开）：关掉后 2 秒内（_mergedPrefs TTL）
+    // 「设置」App 例外开关（key=settingsAppEnabled，默认开）：关掉后切回前台或最多 15 秒内（_mergedPrefs 代数缓存）
     // 即从所有入口（start / attachToWindow / linkNav / shouldBegin）停止接管，无需杀设置 App。
     // 这是注入系统进程的秒级回退通道：万一设置 App 内出现异常，拨掉开关即可恢复原生行为。
     if ([self isSettingsApp] && ![self settingsAppEnabled]) return NO;
@@ -297,7 +342,9 @@ static NSTimeInterval __obMergedPrefsTS = 0;
     // 类型不符时回落到旧版逗号分隔字符串兼容路径，行为保守而非崩溃。
     if (whitelistMode) {
         id w = [d objectForKey:@"whitelistApps"];
-        if ([w isKindOfClass:[NSArray class]]) return [(NSArray *)w containsObject:bid];
+        // [batch2] 与黑名单同一匹配规则（大小写不敏感 + 点前缀兜底）；旧版 containsObject: 精确匹配，
+        // 同一 bid 放进白/黑名单命中结果可能不一致。
+        if ([w isKindOfClass:[NSArray class]]) return [self _bid:bid matchesList:(NSArray *)w];
         id rw = [d objectForKey:@"whitelistRaw"];
         return [self _bundleId:bid inList:([rw isKindOfClass:[NSString class]] ? rw : nil)];
     } else {
@@ -367,14 +414,14 @@ static NSTimeInterval __obMergedPrefsTS = 0;
 
 // 调试日志总开关：设置面板「调试日志」(key=debugLog)。
 // 默认关（日用机省电省盘）；开启后常驻开，需用户在设置面板手动关闭（已移除「30 分钟自动过期写回」，避免开着开着突然没日志的困惑）。
-// 读取统一走 _mergedPrefs（TTL 2s），不再额外加 5s 独立缓存——否则「开关改了要等 5s 才生效/才停止」会表现为时灵时不灵。
+// 读取统一走 _mergedPrefs（[batch2] 按代数失效），不再额外加 5s 独立缓存——否则「开关改了要等 5s 才生效/才停止」会表现为时灵时不灵。
 + (BOOL)debugLogEnabled {
     NSDictionary *d = [self _mergedPrefs];
     id v = [d objectForKey:@"debugLog"];
     return v ? [v boolValue] : NO;   // 未设置 → 默认关
 }
 
-// [v11] 实时读 debugLog（绕过 _mergedPrefs 的 2s TTL 缓存），确保设置面板开关翻转后下次手势即生效，
+// [v11] 实时读 debugLog（绕过 _mergedPrefs 缓存），确保设置面板开关翻转后下次手势即生效，
 // 消除「开着没日志 / 时灵时不灵」。仅此低频开关实时读，不增加高频调用负担。
 // [prefs-src4] 旧版直读单一路径 kGlobalPlistPath（③ 直通）会漏：商店版 App 里 ③=真实根 R，
 // 而设置面板经 ObackPrefsBridge 写的是 jbroot 镜像 M ⇒ R 里永远没有 debugLog
