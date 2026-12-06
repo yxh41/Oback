@@ -49,6 +49,7 @@ static BOOL oback_shouldBackOff(void) {
 // 包一层 delegate：保留 App 原有 delegate，同时注入我们的 pop 动画/交互
 @interface ObackNavDelegate : NSObject <UINavigationControllerDelegate> {
     BOOL _obReentering;   // 重入守卫：转发期间置位，打断 App delegate ↔ 代理 互递归
+    BOOL _obProbing;      // [aweme-recursion] 查询守卫：respondsToSelector / methodSignatureForSelector 问 original 期间置位
     id   _obOriginalWeak; // [batch1] 原 delegate 的零化弱引用存储（objc_storeWeak/objc_loadWeak，MRC 可用）
 }
 // [batch1] 原为 assign：App 的 delegate 释放后（UIKit 原生是 weak 会自动置 nil）这里留下悬垂指针，
@@ -141,7 +142,15 @@ static BOOL oback_shouldBackOff(void) {
     sig = [super methodSignatureForSelector:sel];
 #pragma clang diagnostic pop
     if (sig) return sig;
-    return self.original ? [(id)self.original methodSignatureForSelector:sel] : nil;
+    // [aweme-recursion] 同 respondsToSelector：original 反问 nav.delegate(=self) 时直接返回 nil，切断互查栈溢出
+    if (_obProbing || !self.original) return nil;
+    _obProbing = YES;
+    @try {
+        sig = [(id)self.original methodSignatureForSelector:sel];
+    } @finally {
+        _obProbing = NO;
+    }
+    return sig;
 }
 
 - (void)forwardInvocation:(NSInvocation *)invocation {
@@ -166,7 +175,20 @@ static BOOL oback_shouldBackOff(void) {
         sel == @selector(navigationController:interactionControllerForAnimationController:))
         return YES;
     if (_obReentering) return NO;  // 重入：打断代理环
-    return self.original ? [self.original respondsToSelector:sel] : [super respondsToSelector:sel];
+    if (!self.original) return [super respondsToSelector:sel];
+    // [aweme-recursion 2026-12-06] 抖音 38.0.0 用户主页左滑栈溢出（KERN_PROTECTION_FAILURE 于主线程栈保护页）：
+    // 抖音的 nav delegate 代理在自己的 respondsToSelector 里会再问 nav.delegate（= 本转发器），
+    // 而本方法原先只在「转发调用期间」有守卫、「查询期间」没有 → 本转发器 ↔ 抖音代理 无限互问。
+    // 现查询期间置 _obProbing，被反问时直接答 NO（我们本来就只是把消息转给它，答 NO 不丢任何能力）。
+    if (_obProbing) return NO;
+    BOOL r = NO;
+    _obProbing = YES;
+    @try {
+        r = [self.original respondsToSelector:sel];
+    } @finally {
+        _obProbing = NO;
+    }
+    return r;
 }
 
 @end
