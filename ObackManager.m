@@ -64,7 +64,7 @@
 // [构建标记] 人工标签写在这里，**commit 短哈希由 CI 自动追加**（.github/workflows/build.yml 的
 // "Patch package version with git hash" 步骤会把本行改写成 @"<标签>+<短哈希>"），故不必手改哈希。
 // 日志开启时打印，用于一锤定音确认装的是哪个代码版本（解决"装的是不是最新"的争议）。
-#define OBACK_BUILD_TAG @"capsule-trim"
+#define OBACK_BUILD_TAG @"cleanup"
 
 // [v11] 内存 ring buffer：OBLog 同步写入，供「App 内弹窗看日志」用，彻底绕开 roothide 沙盒文件隔离
 // （App 进程写 /var/mobile/*.log 实际落在自身容器，Filza/设置面板读的是另一容器视图，导致日志时有时无）。
@@ -449,9 +449,7 @@ typedef NS_ENUM(NSInteger, ObackCapsuleEffect) {
 
 @interface ObackEdgeIndicator : UIView
 - (instancetype)initWithEdge:(ObackEdge)edge;
-- (void)stopEffectAnimations;   // 收起时停掉渐变等循环动画，避免与淡出动画冲突/残留
 - (BOOL)isBreathing;            // 供 CADisplayLink 插值判断是否叠加呼吸脉冲
-- (void)setFlowSpeed:(CGFloat)speed;   // 流光跟手：流速联动手指速度（1=正常，>1 更 energetic，<1 更 calm）
 - (BOOL)isSlime;                      // 是否为「液态液滴」形态（决定形变方式：路径形变 vs 等比缩放）
 - (void)setSlimeProgress:(CGFloat)p;  // 液滴进度：0=刚按下的一线薄液体，1=完全拉出的饱满液滴
 // 垂直流动偏置：+1 = 手指向上（液体向上流 → 上大下小），-1 = 手指向下，0 = 对称。
@@ -464,7 +462,6 @@ typedef NS_ENUM(NSInteger, ObackCapsuleEffect) {
 @implementation ObackEdgeIndicator {
     ObackEdge _edge;
     CAShapeLayer *_chevron;
-    CAGradientLayer *_gradientLayer; // 流光特效：渐变填充层（弱引用，由 layer 树持有）
     BOOL _breathing;                // 呼吸特效：在平滑插值里叠加正弦脉冲
     CAShapeLayer *_body;            // 液滴特效：液体本体（自绘路径，随进度形变）
     BOOL _slime;                    // 液态液滴标记（用 body 路径取代 background/cornerRadius 那套圆角矩形假设）
@@ -719,22 +716,7 @@ static CGFloat _obSlimeSnapCurve(CGFloat u) {
     self.alpha = (u < 0.85) ? 0.9 : 0.9 * (1.0 - (u - 0.85) / 0.15);
 }
 
-- (void)stopEffectAnimations {
-    // 停掉流光循环动画（冻结在当前帧），保留渐变层本身，
-    // 避免收起淡出时胶囊「丢失身体」只剩箭头。层随视图 dealloc 自动释放。
-    if (_gradientLayer) {
-        [_gradientLayer removeAllAnimations];
-        _gradientLayer = nil;
-    }
-    // 同步停掉霓虹呼吸脉冲，避免淡出时残留发光动画
-    [self.layer removeAnimationForKey:@"obNeonPulse"];
-}
-
 - (BOOL)isBreathing { return _breathing; }
-
-- (void)setFlowSpeed:(CGFloat)speed {
-    if (_gradientLayer) _gradientLayer.speed = speed;   // 仅渐变特效有 _gradientLayer；其余特效此调用为空操作
-}
 
 @end
 
@@ -778,8 +760,6 @@ static Class _OBCls_obackNavDelegate(void) {      // ObackNavDelegate
     CGFloat _indicatorTargetProgress;  // 液滴：目标鼓出进度（updateIndicator 写入，tick 同系数插值）
     CGFloat _slimeFlowBias;            // 液滴：当前垂直流动偏置（-1~+1，tick 插值到 target）
     CGFloat _slimeFlowBiasTarget;      // 液滴：目标垂直流动偏置（由手指垂直速度映射，停手/松手时缓回 0）
-    CGFloat _flowSpeed;          // 流光跟手：当前平滑流速（1=正常 5.5s 循环，>1 更快更 energetic）
-    CGFloat _flowTargetSpeed;    // 流光跟手：目标流速（由手指横向速度映射，手指暂停时缓回 1.0）
     id     _navPopTarget;        // 方案A: 系统原生 nav pop 的私有 target(_UINavigationInteractiveTransition)，
                                  // 驱动 handleNavigationTransition: 用（assign，由 nav 内部持有，转场期间有效）
     BOOL   _navPopProbeFailed;   // 运行时探测: 方案A 系统交互转场未启动(自定义nav不配合)→ YES, 已切非交互 pop
@@ -3263,7 +3243,6 @@ static BOOL _obDiagArenaAllowed(void) {
     [win addSubview:ind];
     [win bringSubviewToFront:ind];
     _indicator = ind;
-    _flowSpeed = 1.0; _flowTargetSpeed = 1.0;   // 流光跟手：每轮手势从正常流速(1.0)起
     // 启动胶囊平滑插值（CADisplayLink 每帧驱动；手势结束在 dismissIndicator* 停掉，仅手势中跑，功耗可忽略）
     if (!_indicatorLink) {
         _indicatorLink = [[CADisplayLink displayLinkWithTarget:self
@@ -3323,9 +3302,6 @@ static BOOL _obDiagArenaAllowed(void) {
         _indicatorTargetScale = 0.85 + 0.15 * MIN(1.0, _currentPercent / 0.3);
     }
     _indicator.alpha = 0.9;
-    // [2026-08-01 流光跟手] 手指横向速度 → 流光目标速度：快滑更 energetic、慢拖更 calm
-    CGFloat vx = [pan velocityInView:win].x;
-    _flowTargetSpeed = MAX(0.8, MIN(3.0, 0.8 + fabs(vx) / 1500.0 * 2.2));
     // 不再每帧 [win bringSubviewToFront:]（O(n) 主窗口子视图重排）；仅在 showIndicator 时置顶一次
 }
 
@@ -3342,9 +3318,7 @@ static BOOL _obDiagArenaAllowed(void) {
 - (void)dismissIndicatorCommitted:(BOOL)committed params:(ObackParams *)p window:(UIWindow *)win {
     UIView *ind = _indicator;
     _indicator = nil;
-    _flowSpeed = 1.0; _flowTargetSpeed = 1.0;   // 流光跟手：复位，下一轮手势干净起步
     [self _stopIndicatorLink];   // 手势结束：停平滑插值，胶囊交给 UIView 动画淡出/弹回
-    [(ObackEdgeIndicator *)ind stopEffectAnimations];   // 停渐变等循环动画，避免与下方淡出动画冲突
     if (!ind) return;
     BOOL slime = [(ObackEdgeIndicator *)ind isSlime];
     if (committed && slime) {
@@ -3352,14 +3326,9 @@ static BOOL _obDiagArenaAllowed(void) {
         ind.transform = CGAffineTransformIdentity;
         [(ObackEdgeIndicator *)ind slimeSnapBackWithDuration:MAX(0.25, p.duration)];
     } else if (committed) {
-        // 提交返回：放大淡出（液体本身已很大，放大幅度收敛，避免糊成一片白）
-        CGFloat endScale = slime ? 1.12 : 1.35;
-        // 液滴：放大也要以屏幕边缘为支点，贴边侧始终留在边线上（居中放大会往屏内缩出一条缝）
-        CGPoint target = slime ? [self _slimeEdgeAnchoredCenterForScale:endScale
-                                                                      y:ind.center.y
-                                                                 window:win
-                                                                   edge:self.currentEdge]
-                               : ind.center;
+        // 提交返回（非液滴）：放大淡出
+        CGFloat endScale = 1.35;
+        CGPoint target = ind.center;
         [UIView animateWithDuration:MAX(0.18, p.duration * 0.6) delay:0
                              options:UIViewAnimationOptionCurveEaseIn
                           animations:^{
@@ -3407,9 +3376,6 @@ static BOOL _obDiagArenaAllowed(void) {
         targetAlpha = 0.9 + 0.08 * s;            // 透明度 ±0.08 脉冲
     }
     // [2026-08-01 流光跟手] 向目标流速平滑靠近；无新速度输入（手指暂停）时缓回 calm(1.0)。仅渐变特效生效。
-    _flowTargetSpeed += (1.0 - _flowTargetSpeed) * 0.05;
-    _flowSpeed += (_flowTargetSpeed - _flowSpeed) * 0.15;
-    [(ObackEdgeIndicator *)_indicator setFlowSpeed:_flowSpeed];
     CGFloat sc = _indicator.transform.a;          // 当前 x 缩放（transform 仅等比缩放）
     sc += (targetScale - sc) * k;
     _indicator.transform = CGAffineTransformMakeScale(sc, sc);

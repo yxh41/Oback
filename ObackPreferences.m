@@ -98,7 +98,7 @@ static NSUInteger __obMergedPrefsGen = 0;   // [batch2] 缓存对应的偏好代
 //   旧：_mergedPrefs 每 2s 在主线程重读（suite + 3 次 cfprefsd 同步 XPC + 3 个 plist + stat），
 //       OBLogEnabled 即使日志关着也每 0.3s 读 3 个 plist —— 都在手势热路径上。
 //   新：代数（generation）只在以下情况递增，缓存按代数失效：
-//     ① 设置面板写入后广播的 Darwin 通知 com.zlhkf.oback.prefsChanged（ObackPrefsBridge / _setObject: 发出）；
+//     ① 设置面板写入后广播的 Darwin 通知 com.zlhkf.oback.prefsChanged（ObackPrefsBridge 发出）；
 //     ② 本进程回到前台（UIApplicationDidBecomeActiveNotification）——覆盖「PSSwitchCell 回调不可靠、没发通知」
 //        的情形：用户改完设置切回 App 即重读；
 //     ③ 兜底 OB_PREFS_FALLBACK_TTL 秒强制递增一次（防任何漏网写入通道）。
@@ -163,7 +163,7 @@ static void obEnsurePrefsObservers(void) {
 
     // ① / ② 候选文件：全读，按 mtime 升序合并（越新越优先）。
     //     roothide 下同一份偏好可能同时存在于 jbroot 镜像与真实根，且两边由不同写入通道更新
-    //     （PSSwitchCell 走 cfprefsd 写真实根；我们的 _setObject: 走 writeToFile 写镜像）⇒ 只能按时间取新。
+    //     （PSSwitchCell 走 cfprefsd 写真实根；ObackPrefsBridge 走 writeToFile 写镜像）⇒ 只能按时间取新。
     NSArray *cands = obPrefsCandidatePaths();
     NSMutableArray *found = [NSMutableArray array];
     NSUInteger fc = 0;
@@ -200,33 +200,6 @@ static void obEnsurePrefsObservers(void) {
         }
     }
     return __obMergedPrefs;
-}
-
-// 写回：同时写全局文件 + NSUserDefaults 域（保证「设置」与「tweak」两侧读写一致）
-+ (void)_setObject:(id)value forKey:(NSString *)key {
-    if (!key) return;
-    NSUserDefaults *d = [[[NSUserDefaults alloc] initWithSuiteName:kDomain] autorelease];
-    if (value) [d setObject:value forKey:key]; else [d removeObjectForKey:key];
-    [d synchronize];
-    // [prefs-src2] 同步写一份到 cfprefsd：App Store 版 App 读不到全局文件（沙盒接管 /var/mobile），
-    // 但能通过 cfprefsd 读到本域 ⇒ 这是沙盒进程唯一的可用通道。写失败（沙盒拒绝写非自身域）静默忽略，
-    // 下方 raw 文件写仍是权威源，两者并存不冲突。
-    if (value) CFPreferencesSetAppValue((CFStringRef)key, (CFTypeRef)value, CFSTR("com.zlhkf.oback"));
-    else       CFPreferencesSetAppValue((CFStringRef)key, NULL, CFSTR("com.zlhkf.oback"));
-    CFPreferencesAppSynchronize(CFSTR("com.zlhkf.oback"));
-    // 全局文件（roothide 跨 App 共享来源）：读-改-写。写失败（部分 App 无写权限）静默忽略，
-    // 不影响读取端——读取端本就优先读此文件，而「设置」App 有写权限会把它写对。
-    // [prefs-src3] 三处候选全写：roothide 下 /var/mobile/Library/Preferences 被重定向到随机 jbroot 路径，
-    // 单写一个路径在「另一半进程」里看不到；三处都写才能保证两类进程读到同一份。写失败静默忽略。
-    for (NSString *p in obPrefsCandidatePaths()) {
-        NSMutableDictionary *g = [NSMutableDictionary dictionaryWithContentsOfFile:p];
-        if (!g) g = [NSMutableDictionary dictionary];
-        if (value) g[key] = value; else [g removeObjectForKey:key];
-        [g writeToFile:p atomically:YES];
-    }
-    // [batch2] 广播变更：各进程的偏好缓存按代数失效（含本进程）
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         CFSTR(OB_PREFS_CHANGED_NOTIFY), NULL, NULL, TRUE);
 }
 
 + (ObackParams *)params {
@@ -410,15 +383,6 @@ static void obEnsurePrefsObservers(void) {
     NSString *bid = NSBundle.mainBundle.bundleIdentifier;
     if (!bid) return NO;
     return [self _bid:bid matchesList:list];
-}
-
-// 调试日志总开关：设置面板「调试日志」(key=debugLog)。
-// 默认关（日用机省电省盘）；开启后常驻开，需用户在设置面板手动关闭（已移除「30 分钟自动过期写回」，避免开着开着突然没日志的困惑）。
-// 读取统一走 _mergedPrefs（[batch2] 按代数失效），不再额外加 5s 独立缓存——否则「开关改了要等 5s 才生效/才停止」会表现为时灵时不灵。
-+ (BOOL)debugLogEnabled {
-    NSDictionary *d = [self _mergedPrefs];
-    id v = [d objectForKey:@"debugLog"];
-    return v ? [v boolValue] : NO;   // 未设置 → 默认关
 }
 
 // [v11] 实时读 debugLog（绕过 _mergedPrefs 缓存），确保设置面板开关翻转后下次手势即生效，
