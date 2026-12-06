@@ -135,9 +135,82 @@ static NSDictionary *_obSliderUnits(void) {
     }
 }
 
+#pragma mark - 行图标（SF Symbols 线性图标，透明底，随系统色调/深浅色）
+
+// 只走 PSSpecifier 原生的 iconImage 属性，由 PSTableCell 自己显示：
+// 不建自定义 cell、不碰 cellClassForSpecifier:、不碰 willDisplayCell:（遵守仓库铁律）。
+// 统一画进 29×29 透明画布居中，保证各行文字左对齐；再转模板图，跟随 cell tintColor 着色。
+// 滑块行与分组行不加图标。符号不存在时（老系统）直接跳过该行，不影响其它行。
+static NSDictionary *_obIconMap(void) {
+    static NSDictionary *d = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        d = @{
+            @"leftEnabled":       @"arrow.left.to.line",
+            @"rightEnabled":      @"arrow.right.to.line",
+            @"hapticEnabled":     @"waveform",
+            @"胶囊风格": @"capsule",
+            @"whitelistMode":     @"checklist",
+            @"白名单":   @"checkmark.circle",
+            @"黑名单":   @"nosign",
+            @"左缘排除": @"hand.raised",
+            @"无动画修复": @"wand.and.stars",
+            @"选择页面": @"rectangle.stack",
+            @"toggleExclusivePop": @"lock",
+            @"不独占的 App": @"lock.open",
+            @"fallbackBack":      @"arrow.uturn.left",
+            @"fallbackBackClose": @"xmark.circle",
+            @"fallbackBackViewTree": @"viewfinder",
+            @"fallbackBackWeb":   @"safari",
+            @"不兜底的 App": @"minus.circle",
+            @"toggleDebugLog":    @"ladybug",
+            @"showDebugLog":      @"doc.text",
+            @"dumpDiagnostics":   @"stethoscope",
+            @"doubleReturnDiag":  @"arrow.left.arrow.right",
+            @"diagBanner":        @"terminal",
+            @"resetSettings":     @"arrow.counterclockwise",
+        };
+    });
+    return d;
+}
+
+static UIImage *_obIconImage(NSString *symbol) {
+    if (!symbol.length) return nil;
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:17
+                                                                                      weight:UIImageSymbolWeightRegular];
+    UIImage *sym = [UIImage systemImageNamed:symbol withConfiguration:cfg];
+    if (!sym) return nil;
+    CGSize box = CGSizeMake(29, 29);
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    fmt.opaque = NO;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:box format:fmt];
+    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGSize s = sym.size;
+        CGFloat k = MIN(1.0, MIN(22.0 / MAX(s.width, 1), 22.0 / MAX(s.height, 1)));
+        CGSize d = CGSizeMake(s.width * k, s.height * k);
+        [sym drawInRect:CGRectMake((box.width - d.width) / 2, (box.height - d.height) / 2, d.width, d.height)];
+    }];
+    return [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+static void _obApplyIcons(NSArray *specs) {
+    NSDictionary *map = _obIconMap();
+    for (PSSpecifier *spec in specs) {
+        if (![spec isKindOfClass:[PSSpecifier class]]) continue;
+        NSString *k = [spec propertyForKey:@"key"];
+        NSString *a = [spec propertyForKey:@"action"];
+        // 跳转行（PSLinkCell）没有 key/action，按 Root.plist 里的 label 匹配；改 label 时记得同步这里
+        NSString *n = spec.name;
+        NSString *sym = (k ? map[k] : nil) ?: (a ? map[a] : nil) ?: (n ? map[n] : nil);
+        UIImage *img = _obIconImage(sym);
+        if (img) [spec setProperty:img forKey:@"iconImage"];
+    }
+}
+
 - (NSArray *)specifiers {
     if (!_allSpecifiers) {
         _allSpecifiers = [self loadSpecifiersFromPlistName:@"Root" target:self];
+        _obApplyIcons(_allSpecifiers);
     }
     // [方案B 清理] 已删除自定义转场及其专属设置；面板即最终列表，始终完整返回。
     _specifiers = _allSpecifiers;
@@ -298,13 +371,13 @@ static NSDictionary *_obSliderUnits(void) {
 // PSButtonCell 的 action 会打到本控制器（无参调用，安全）
 - (void)resetSettings {
     UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:@"重置设置"
-                         message:@"将清空所有 Oback 设置并恢复默认（含已选的白/黑名单程序），确定吗？"
+        alertControllerWithTitle:@"恢复默认设置"
+                         message:@"所有设置会恢复默认，白名单、黑名单和各项排除也会清空。确定吗？"
                   preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消"
                                               style:UIAlertActionStyleCancel
                                             handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"重置"
+    [alert addAction:[UIAlertAction actionWithTitle:@"恢复默认"
                                               style:UIAlertActionStyleDestructive
                                             handler:^(UIAlertAction *action) {
         [self _obPerformReset];
@@ -362,7 +435,7 @@ static NSDictionary *_obSliderUnits(void) {
     BOOL on = NO;
     id v = oback_globalPrefForKey(isExcl ? @"exclusivePop" : @"debugLog");
     if (v) on = [v boolValue];
-    if (isExcl) return on ? @"接管即独占：开" : @"接管即独占：关";
+    if (isExcl) return on ? @"手势独占：开" : @"手势独占：关";
     return on ? @"调试日志：开" : @"调试日志：关";
 }
 
@@ -436,7 +509,7 @@ static NSDictionary *_obSliderUnits(void) {
     // [R9] 同 toggleDebugLog：specifier 与可见 cell 一起刷
     [self _obRefreshToggleButtonForAction:@"toggleExclusivePop"];
     UIAlertController *a = [UIAlertController
-        alertControllerWithTitle:@"接管即独占"
+        alertControllerWithTitle:@"手势独占"
                          message:(next ? @"已开启。回目标 App 做一次边缘滑动即可生效（瞬闪/抢手势应消失）。" : @"已关闭。")
                   preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];

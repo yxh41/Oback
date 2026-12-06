@@ -8,9 +8,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>跟手边缘手势返回（roothide / iOS 16.4.1）</string>
+			<string>从屏幕左、右边缘向内滑动返回上一页；在弹出的卡片页上则是关闭它。震动只在确认返回时触发一次。</string>
 			<key>label</key>
-			<string>Oback 设置</string>
+			<string>返回手势</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -19,8 +19,6 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.zlhkf.oback</string>
-			<key>footnote</key>
-			<string>从屏幕左边缘向内滑动，触发返回上一页。</string>
 			<key>key</key>
 			<string>leftEnabled</string>
 			<key>label</key>
@@ -33,8 +31,6 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.zlhkf.oback</string>
-			<key>footnote</key>
-			<string>从屏幕右边缘向内滑动返回，部分系统 App（如相机）可能不支持。</string>
 			<key>key</key>
 			<string>rightEnabled</string>
 			<key>label</key>
@@ -47,8 +43,6 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.zlhkf.oback</string>
-			<key>footnote</key>
-			<string>到达提交阈值时触发轻微震动，提供操作确认感。</string>
 			<key>key</key>
 			<string>hapticEnabled</string>
 			<key>label</key>
@@ -58,7 +52,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>收紧边缘识别范围（8–60 点）。系统边缘手势自带固定的识别宽度，本项只在设得比它更小时生效——调大不会扩大范围、也不会更容易误触；设得太小会让左/右缘手势难以触发。</string>
+			<string>触发宽度只能把识别范围收窄，调大不会更容易误触，太小会难以触发。两个阈值只影响右缘、兜底这类「松手才返回」的情况，左缘跟手返回由系统判定。</string>
+			<key>label</key>
+			<string>手感</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -70,57 +66,11 @@
 			<key>key</key>
 			<string>triggerWidth</string>
 			<key>label</key>
-			<string>触发宽度 (pt)</string>
+			<string>边缘触发宽度</string>
 			<key>max</key>
 			<real>60.0</real>
 			<key>min</key>
 			<real>8.0</real>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>调节松手后「边缘指示胶囊」放大淡出 / 弹回消失的时长（0.15–0.6 秒），不影响页面返回动画本身。左缘跟手返回由系统原生转场收尾，时长由 UIKit 决定、不可调；调大只会让胶囊在屏幕上停留更久。</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<real>0.32</real>
-			<key>defaults</key>
-			<string>com.zlhkf.oback</string>
-			<key>key</key>
-			<string>duration</string>
-			<key>label</key>
-			<string>胶囊淡出时长 (s)</string>
-			<key>max</key>
-			<real>0.6</real>
-			<key>min</key>
-			<real>0.15</real>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>设置边缘指示胶囊的视觉风格，修改后下一次边缘手势即生效。</string>
-			<key>label</key>
-			<string>胶囊特效</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSLinkCell</string>
-			<key>detail</key>
-			<string>ObackCapsuleEffectController</string>
-			<key>label</key>
-			<string>胶囊风格</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>调节「右缘返回 / 微信左缘 / 兜底返回」这类松手提交型路径的判定阈值：位移或甩动速度任一超过阈值即执行返回，越低越容易返回，越高越需明显拖动或甩动。注意：左缘跟手返回走系统原生转场，是否提交由 UIKit 决定，本组两项不参与——调了手感没变化是设计取舍，不是 bug。</string>
-			<key>label</key>
-			<string>返回灵敏度（松手提交型）</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -132,7 +82,7 @@
 			<key>key</key>
 			<string>commitRatio</string>
 			<key>label</key>
-			<string>提交位移阈值</string>
+			<string>松手返回 · 位移阈值</string>
 			<key>max</key>
 			<real>0.5</real>
 			<key>min</key>
@@ -145,12 +95,10 @@
 			<real>400.0</real>
 			<key>defaults</key>
 			<string>com.zlhkf.oback</string>
-			<key>footnote</key>
-			<string>与上方「提交位移阈值」成组：只作用于右缘返回、微信左缘、兜底返回等松手提交型路径；左缘跟手返回由系统原生转场判定，不消费这两个阈值。</string>
 			<key>key</key>
 			<string>commitVelocity</string>
 			<key>label</key>
-			<string>提交速度阈值</string>
+			<string>松手返回 · 速度阈值</string>
 			<key>max</key>
 			<real>1000.0</real>
 			<key>min</key>
@@ -160,7 +108,39 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>默认关闭 = 全局生效（所有 App 均可边缘返回），仅排除下方黑名单内的 App。开启后改为白名单模式：只有「选白名单程序」里的 App 生效，其余不生效。</string>
+			<string>滑动时在边缘出现的小胶囊。淡出时长只影响胶囊，不影响页面返回动画。</string>
+			<key>label</key>
+			<string>指示胶囊</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>ObackCapsuleEffectController</string>
+			<key>label</key>
+			<string>胶囊风格</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<real>0.32</real>
+			<key>defaults</key>
+			<string>com.zlhkf.oback</string>
+			<key>key</key>
+			<string>duration</string>
+			<key>label</key>
+			<string>胶囊淡出时长</string>
+			<key>max</key>
+			<real>0.6</real>
+			<key>min</key>
+			<real>0.15</real>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>默认对所有 App 生效，只排除黑名单。打开白名单模式后，只有白名单里的 App 生效。</string>
 			<key>label</key>
 			<string>生效范围</string>
 		</dict>
@@ -171,12 +151,10 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.zlhkf.oback</string>
-			<key>footnote</key>
-			<string>开：仅白名单内的 App 生效。关（默认）：所有 App 生效，排除黑名单内的 App。</string>
 			<key>key</key>
 			<string>whitelistMode</string>
 			<key>label</key>
-			<string>启用白名单</string>
+			<string>白名单模式</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -184,7 +162,7 @@
 			<key>detail</key>
 			<string>ObackWhiteListController</string>
 			<key>label</key>
-			<string>选白名单程序</string>
+			<string>白名单</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -192,25 +170,39 @@
 			<key>detail</key>
 			<string>ObackBlackListController</string>
 			<key>label</key>
-			<string>选黑名单程序</string>
+			<string>黑名单</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>左缘排除：这些 App 的左缘交还系统原生返回，右缘和关闭弹窗照常。无动画修复：返回时瞬切、没有动画的 App（如酷安）勾上，左缘改为标准滑出动画，但不再跟手。</string>
+			<key>label</key>
+			<string>按 App 调整左缘</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSLinkCell</string>
 			<key>detail</key>
 			<string>ObackLeftExcludeListController</string>
-			<key>footnote</key>
-			<string>把左缘体验不好的 App 加进来：命中后该 App 的左缘交还系统原生返回（不再由 Oback 接管、不再禁用其 interactivePop），右缘返回与弹窗 dismiss 仍由 Oback 提供。≠ 黑名单（黑名单是整 App 不注入）。适合「左缘会闪退」或「左缘返回动画与 App 自身手势冲突」的 App。</string>
 			<key>label</key>
-			<string>选左缘排除程序</string>
+			<string>左缘排除</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>ObackNavPopFallbackController</string>
+			<key>label</key>
+			<string>无动画修复</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>在已允许左缘返回的 App 内，把「需要自己用左边缘」的特定页面加进来：命中后该页左缘交还页面自身手势，Oback 不接管；右缘返回与弹窗 dismiss 不受影响。用法：在目标页面从屏幕左缘滑一下，该页 VC 类名会自动出现在下方「选择要排除的页面」列表中，点按即可加入/移出排除（子串匹配、大小写不敏感），无需手抄类名。≠ 选左缘排除程序（整 App）。适合页面内有左滑手势（侧栏 / 轮播 / 画布）与返回冲突的场景。</string>
+			<string>页面里自己有左滑手势（侧栏、轮播、画板）时用。先在那个页面从左边缘滑一下，它就会出现在列表里，点一下即可排除。</string>
 			<key>label</key>
-			<string>左缘·按页排除</string>
+			<string>按页面排除左缘</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -218,25 +210,13 @@
 			<key>detail</key>
 			<string>ObackVCExcludeListController</string>
 			<key>label</key>
-			<string>选择要排除的页面</string>
-			<key>footnote</key>
-			<string>在目标页面从屏幕左缘滑一下，其 VC 类名会自动出现在列表里，点按即可加入/移出排除（子串匹配、大小写不敏感）。无需手抄类名，类名多时可搜索。</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSLinkCell</string>
-			<key>detail</key>
-			<string>ObackNavPopFallbackController</string>
-			<key>footnote</key>
-			<string>某些 App（如酷安）的系统原生交互转场不渲染，开左缘返回会变成瞬切无动画。把这类 App 加进来：命中后该 App 的左缘改为非交互标准滑出返回（有滑出动画，但不跟手，与微信一致）。仅对「返回无动画」的 App 开启；正常 App 勿勾（会丢失跟手）。右缘返回与弹窗 dismiss 不受影响。默认空，仅勾选 App 生效，其他 App 零变化。</string>
-			<key>label</key>
-			<string>选无动画修复程序</string>
+			<string>选择页面</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>某些 App 自带全屏返回手势（如 QQ 的 NTPushPopLib），会与 Oback 抢同一次滑动，表现为一次滑动返回两层 / 返回抢跑。开启后：Oback 一旦确认接管本次手势，就在手势期间临时禁用这些返回手势，松手后自动恢复；滚动、文本选择、列表左滑一律放行不禁用。</string>
+			<string>App 自带全屏返回手势（如 QQ）时，可能一次滑动返回两层。打开后 Oback 接管期间会暂时停用 App 自己的返回手势，松手后恢复。滚动、选字、列表左滑不受影响。</string>
 			<key>label</key>
 			<string>手势独占</string>
 		</dict>
@@ -245,28 +225,24 @@
 			<string>toggleExclusivePop</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
-			<key>footnote</key>
-			<string>关（默认）：不动 App 自己的手势，行为与以前一致。开：Oback 接管期间临时禁用 App 自带的返回手势，松手后 0.12s 自动恢复。若发现某个 App 的滚动/选字受影响，关掉即可。（注：本开关改为「按钮直写」，点一下即生效，不依赖系统回调，避免 roothide 下「拨了 tweak 却读不到、日志显示没开」的问题。）</string>
 			<key>label</key>
-			<string>接管即独占：关</string>
+			<string>手势独占：关</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSLinkCell</string>
 			<key>detail</key>
 			<string>ObackExclusiveExcludeListController</string>
-			<key>footnote</key>
-			<string>把「不需要独占」的 App 加进来：命中后该 App 内的独占视同关闭（不再压制它的返回手势，并还原已常驻禁用的对手手势，可随时移出撤销）；不影响 Oback 的基础边缘返回、胶囊、黑/白名单、左缘排除。≠ 黑名单（黑名单是整 App 不注入，连基础返回也没有）。适合「某个 App 自带返回已经好用、四处开独占反而多余」的场景。默认空，仅勾选 App 生效，其他 App 行为零变化。</string>
 			<key>label</key>
-			<string>选独占排除程序</string>
+			<string>不独占的 App</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>某些页面的「上一级」不由系统导航栈提供（全屏播放器 / 图片查看器 / 自绘返回按钮的自定义页面）。这类页面的系统导航栏栈深只有 1、不渲染返回箭头，左缘手势找不到返回目标，只能空转。开启后：在这类页面上从屏幕左缘滑动，改为查找并触发该页左上角的「返回 / 关闭」按钮。判定刻意保守——只有识别为「返回 / 关闭」语义的按钮才会被点，识别不出就什么都不做（宁可滑了没反应，也不误点其他按钮）。默认关。</string>
+			<string>有些页面没有系统返回（全屏播放器、看图、自绘导航栏），左缘滑动会找左上角的「返回 / 关闭」按钮来点，认不出就什么都不做。注意：编辑页的「取消」会丢掉未保存的内容。</string>
 			<key>label</key>
-			<string>兜底返回（无返回按钮的页面）</string>
+			<string>兜底返回</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -275,8 +251,6 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.zlhkf.oback</string>
-			<key>footnote</key>
-			<string>关（默认）：行为与以前完全一致。开：在没有系统返回目标的页面上，左缘滑动会触发该页左上角的返回 / 关闭按钮。不会触碰系统原生返回手势（interactivePop），也不影响其他页面。</string>
 			<key>key</key>
 			<string>fallbackBack</string>
 			<key>label</key>
@@ -289,12 +263,10 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.zlhkf.oback</string>
-			<key>footnote</key>
-			<string>开（默认）：把左上角的「关闭 / 取消 / ✕」也当作返回触发（覆盖全屏播放器、图片查看器、弹窗式编辑页）。关：只认「返回 / back / ‹ / ←」，更安全，但左上角是 ✕ 的页面依然返回不了。注意：编辑类页面的「取消」会丢弃未保存内容，如遇误触请关掉本项或把该 App 加入下方排除。</string>
 			<key>key</key>
 			<string>fallbackBackClose</string>
 			<key>label</key>
-			<string>同时识别「关闭 / 取消」</string>
+			<string>也识别「关闭 / 取消」</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -303,42 +275,36 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.zlhkf.oback</string>
-			<key>footnote</key>
-			<string>关（默认）：与以前完全一致。开：当左上角找不到返回 / 关闭按钮时，改为找页面内最前面的网页（WKWebView），只要它还能后退就执行后退。覆盖内嵌 H5 的商品详情、活动页、文档页 —— 那类页面的返回按钮画在网页里，系统导航栏和 UIKit 视图树里都找不到，原来的三级派发全部扫不到。判定用的是系统的「能否后退」，不是猜按钮，所以不会点错。注意：整个 App 就是一个网页的 App（纯 H5 壳）上，这会「退回网页上一页」而不是退出页面，不想要就关掉。</string>
-			<key>key</key>
-			<string>fallbackBackWeb</string>
-			<key>label</key>
-			<string>同时支持网页内返回</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.zlhkf.oback</string>
-			<key>footnote</key>
-			<string>关（默认）：只扫描系统导航栏（navigationBar）左侧，导航栏被隐藏的页面扫不到。开：把搜索范围扩大到整个页面的左上角一小块区域（屏幕左侧 96pt 以内、顶部 176pt 以内），覆盖那些自己画返回按钮、把系统导航栏藏起来的页面（全屏播放器、图片查看器、自定义容器）。仍然只认「返回 / 关闭」语义的按钮，且比导航栏模式更严：只扫左上角、排除导航栏本身、要求是 28~140pt 的真实可点目标。右上角的按钮明确不做（那里通常是分享 / 更多 / 编辑，误点代价太高）。</string>
 			<key>key</key>
 			<string>fallbackBackViewTree</string>
 			<key>label</key>
-			<string>扩大搜索：整页左上角</string>
+			<string>扩大到整页左上角</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.zlhkf.oback</string>
+			<key>key</key>
+			<string>fallbackBackWeb</string>
+			<key>label</key>
+			<string>网页内后退</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSLinkCell</string>
 			<key>detail</key>
 			<string>ObackFallbackBackExcludeListController</string>
-			<key>footnote</key>
-			<string>把「不需要兜底返回」的 App 加进来：命中后该 App 内的兜底返回视同关闭（左缘在这类页面上恢复为原来的交还 / 空转）；不影响 Oback 的基础边缘返回、胶囊、黑 / 白名单、左缘排除。适合「某个 App 的左上角按钮不是返回、被误点」的场景。默认空，仅勾选 App 生效，其他 App 行为零变化。</string>
 			<key>label</key>
-			<string>选兜底排除程序</string>
+			<string>不兜底的 App</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>开启后把每次手势判定写入 /var/mobile/oback_debug.log（可用 Filza 抓取发我分析）。日用机建议关闭，避免日志频繁写盘。另：「立即打印诊断」按钮可向各 App 广播一次诊断（无需重启、无需 Mac）：各 App 把结果写入 /var/mobile/oback_diag.log 并在手机上直接弹文本框展示，用于核对当前 App 真实 bid / 名单命中 / 视差状态；也可随时用 Filza 看该文件。</string>
+			<string>日志写入 /var/mobile/oback_debug.log，日常使用请关闭。诊断会让各 App 把当前状态写入 /var/mobile/oback_diag.log 并在这里显示。</string>
 			<key>label</key>
 			<string>调试</string>
 		</dict>
@@ -347,10 +313,24 @@
 			<string>toggleDebugLog</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
-			<key>footnote</key>
-			<string>关（默认）：完全不写日志（最省）。开：记录手势触发/提交/取消，便于定位问题。点按在「开/关」间切换；切换即时生效，回 QQ 做手势即可在「显示调试日志」里看到（此开关此前走系统回调不可靠，现改为直写，确保 toggle 一定落到 tweak 可读的文件）。</string>
 			<key>label</key>
 			<string>调试日志：关</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>showDebugLog</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>查看调试日志</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>dumpDiagnostics</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>立即诊断</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -359,8 +339,6 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.zlhkf.oback</string>
-			<key>footnote</key>
-			<string>关（默认）：不输出。开：在「调试日志」也开启的前提下，每次边缘起滑时把窗口内所有边缘返回手势的类名打进日志，用于定位「一次滑动返回两层」中的第二层（原生为 UIScreenEdgePanGestureRecognizer，其它类名即插件私有手势）。定位完请关闭。</string>
 			<key>key</key>
 			<string>doubleReturnDiag</string>
 			<key>label</key>
@@ -373,34 +351,16 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.zlhkf.oback</string>
-			<key>footnote</key>
-			<string>关（默认）：注入时完全静默。开：每次注入在 syslog 打印一条 [Oback-diag] 横幅（bid / whitelistMode / blacklistApps / isAllowed / 版本），可在 Mac 上 log stream | grep Oback-diag 抓真实 bundle id、确认黑名单是否命中、确认装的是哪个包。定位完请关闭。</string>
 			<key>key</key>
 			<string>diagBanner</string>
 			<key>label</key>
-			<string>诊断横幅</string>
-		</dict>
-		<dict>
-			<key>action</key>
-			<string>dumpDiagnostics</string>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>立即打印诊断</string>
-		</dict>
-		<dict>
-			<key>action</key>
-			<string>showDebugLog</string>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>显示调试日志</string>
+			<string>诊断横幅（syslog）</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>将所有 Oback 设置恢复为默认值。已选的白名单 / 黑名单程序、以及灵敏度等各项调节都会被清空。</string>
+			<string>恢复所有默认值，白名单、黑名单和各项排除都会清空。</string>
 			<key>label</key>
 			<string>维护</string>
 		</dict>
@@ -410,7 +370,7 @@
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
-			<string>重置设置</string>
+			<string>恢复默认设置</string>
 		</dict>
 	</array>
 	<key>title</key>
