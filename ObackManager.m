@@ -64,7 +64,7 @@
 // [构建标记] 人工标签写在这里，**commit 短哈希由 CI 自动追加**（.github/workflows/build.yml 的
 // "Patch package version with git hash" 步骤会把本行改写成 @"<标签>+<短哈希>"），故不必手改哈希。
 // 日志开启时打印，用于一锤定音确认装的是哪个代码版本（解决"装的是不是最新"的争议）。
-#define OBACK_BUILD_TAG @"settings-polish"
+#define OBACK_BUILD_TAG @"capsule-trim"
 
 // [v11] 内存 ring buffer：OBLog 同步写入，供「App 内弹窗看日志」用，彻底绕开 roothide 沙盒文件隔离
 // （App 进程写 /var/mobile/*.log 实际落在自身容器，Filza/设置面板读的是另一容器视图，导致日志时有时无）。
@@ -441,9 +441,7 @@ static CGFloat const kSlimeFlowRefV  = 1200.0;  // 速度归一化参考（pt/s�
 
 typedef NS_ENUM(NSInteger, ObackCapsuleEffect) {
     ObackCapsuleEffectClassic   = 0,   // 经典：白药丸 + 柔和阴影 + 深色箭头
-    ObackCapsuleEffectGlow      = 1,   // 发光：彩色外发光
-    ObackCapsuleEffectNeon      = 2,   // 霓虹：霓虹描边 + 强发光
-    ObackCapsuleEffectGradient  = 3,   // 流光：动态渐变填充
+    // 1 发光 / 2 霓虹 / 3 流光：2026-12-06 按用户要求移除，旧存值由 ObackPreferences 回落到液态液滴（6）
     ObackCapsuleEffectFrosted   = 4,   // 毛玻璃：半透明磨砂
     ObackCapsuleEffectBreathing = 5,   // 呼吸：跟随中轻微脉冲
     ObackCapsuleEffectSlime     = 6,   // 液态史莱姆：贴边平直、外侧表面张力鼓起、轮廓带流动波的蠕动液体（照用户实机描述）
@@ -459,6 +457,8 @@ typedef NS_ENUM(NSInteger, ObackCapsuleEffect) {
 // 垂直流动偏置：+1 = 手指向上（液体向上流 → 上大下小），-1 = 手指向下，0 = 对称。
 // 只写值不重建路径；由紧接着的 setSlimeProgress: 统一应用（调用方在 tick 里同步推进两者）。
 - (void)setSlimeFlowBias:(CGFloat)bias;
+// 提交返回后的「弹回」收尾：液滴原路收回屏幕边缘（与拉出相反），不放大淡出；结束时自行移除。
+- (void)slimeSnapBackWithDuration:(NSTimeInterval)dur;
 @end
 
 @implementation ObackEdgeIndicator {
@@ -469,6 +469,11 @@ typedef NS_ENUM(NSInteger, ObackCapsuleEffect) {
     CAShapeLayer *_body;            // 液滴特效：液体本体（自绘路径，随进度形变）
     BOOL _slime;                    // 液态液滴标记（用 body 路径取代 background/cornerRadius 那套圆角矩形假设）
     CGFloat _slimeFlowBias;         // 垂直流动偏置（-1~+1）：把轮廓峰值沿上下移动，做出「被推动」的流动感
+    CGFloat _slimeProgress;         // 最近一次应用的进度（弹回动画从这里起步）
+    CADisplayLink *_snapLink;       // 弹回动画的逐帧驱动（runloop 持有；结束时 invalidate，打破 link→self 的保留）
+    CFTimeInterval _snapStart;
+    NSTimeInterval _snapDur;
+    CGFloat _snapP0, _snapBias0;
 }
 
 - (instancetype)initWithEdge:(ObackEdge)edge {
@@ -486,8 +491,6 @@ typedef NS_ENUM(NSInteger, ObackCapsuleEffect) {
         // 读取设置项（跨 App 全局文件），决定胶囊特效；读取失败（极少）回落经典
         NSInteger fx = ObackCapsuleEffectClassic;
         @try { fx = [ObackPreferences capsuleEffect]; } @catch (NSException *e) { fx = ObackCapsuleEffectClassic; }
-
-        UIColor *glow = [UIColor colorWithRed:0.0 green:0.76 blue:1.0 alpha:1.0]; // 青蓝发光色（发光/霓虹共用）
 
         // ── 「液态液滴」独立分支 ──────────────────────────────────────────────
         // 本体是一条自绘的封闭路径，不走上面那套 cornerRadius + backgroundColor 的「圆角矩形」假设。
@@ -523,70 +526,6 @@ typedef NS_ENUM(NSInteger, ObackCapsuleEffect) {
         }
 
         switch (fx) {
-            case ObackCapsuleEffectGlow: {           // 发光：彩色外发光
-                self.layer.shadowColor = glow.CGColor;
-                self.layer.shadowOpacity = 0.6;
-                self.layer.shadowRadius = 14;
-                break;
-            }
-            case ObackCapsuleEffectNeon: {           // 霓虹：亮核 + 柔晕 + 微呼吸，模拟真实灯管
-                self.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.08];
-                // 灯管亮核：近白的高亮青，模拟霓虹管中心（而非一条生硬纯色描边）
-                self.layer.borderWidth = 1.5;
-                self.layer.borderColor = [UIColor colorWithRed:0.75 green:0.95 blue:1.0 alpha:1.0].CGColor;
-                // 外层柔晕：饱和青蓝，半径更大、半透明，靠脉冲缓动产生柔和流动
-                self.layer.shadowColor = glow.CGColor;
-                self.layer.shadowOpacity = 0.85;
-                self.layer.shadowRadius = 22;
-                // 微呼吸：发光强度在 0.55~0.95 间 ease 缓动，自然不刺眼（避免恒定强光的生硬感）
-                CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
-                pulse.fromValue = @0.55;
-                pulse.toValue   = @0.95;
-                pulse.duration = 2.6;
-                pulse.repeatCount = HUGE_VALF;
-                pulse.autoreverses = YES;
-                pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-                [self.layer addAnimation:pulse forKey:@"obNeonPulse"];
-                break;
-            }
-            case ObackCapsuleEffectGradient: {       // 流光：细碎流光（多个窄柔峰连续流动），去大亮带、更灵动
-                self.backgroundColor = [UIColor clearColor];
-                CGFloat w = self.bounds.size.width;
-                CGFloat h = self.bounds.size.height;
-                // 渐变层 2 倍宽、含两个完全相同周期；平移刚好一个周期(w)后首尾一致 → 单向无缝流动。
-                // 每个周期仅 2 个宽柔峰（全层 4 个），峰更宽更淡、彼此拉开距离 → 光缓缓流过而非碎点闪，即舒缓流光。
-                CAGradientLayer *g = [CAGradientLayer layer];
-                g.frame = CGRectMake(0, 0, w * 2, h);
-                g.cornerRadius = 16;
-                // 同色系、极低对比：基色偏亮蓝 → 中蓝 → 仅略亮的高光，整体是"同一蓝在明度上微妙起伏"，
-                // 高光绝非白、与基色差距砍半 → 不再有亮块扫过暗底的生硬感，过渡如呼吸般自然。
-                UIColor *cBase = [UIColor colorWithRed:0.30 green:0.58 blue:0.98 alpha:1.0]; // 基色（偏亮蓝，提亮以缩小与高光差距）
-                UIColor *cMid  = [UIColor colorWithRed:0.42 green:0.68 blue:1.0  alpha:1.0]; // 过渡（中蓝）
-                UIColor *cHi   = [UIColor colorWithRed:0.53 green:0.78 blue:1.0  alpha:1.0]; // 高光（仅略亮的蓝，绝非白）
-                // 17 个 stop：每个周期仅 2 个宽柔峰（全层 4 个），峰间用更宽 base 留缝 → 舒缓流光（缓缓流过，非碎点闪）。
-                g.colors = @[ (__bridge id)cBase.CGColor, (__bridge id)cMid.CGColor, (__bridge id)cHi.CGColor, (__bridge id)cMid.CGColor, (__bridge id)cBase.CGColor,
-                              (__bridge id)cMid.CGColor,   (__bridge id)cHi.CGColor, (__bridge id)cMid.CGColor, (__bridge id)cBase.CGColor,
-                              (__bridge id)cMid.CGColor,   (__bridge id)cHi.CGColor, (__bridge id)cMid.CGColor, (__bridge id)cBase.CGColor,
-                              (__bridge id)cMid.CGColor,   (__bridge id)cHi.CGColor, (__bridge id)cMid.CGColor, (__bridge id)cBase.CGColor ];
-                g.locations = @[ @0.0,     @0.0625,  @0.125,   @0.1875,  @0.25,
-                              @0.3125,  @0.375,   @0.4375,  @0.5,
-                              @0.5625,  @0.625,   @0.6875,  @0.75,
-                              @0.8125,  @0.875,   @0.9375,  @1.0 ];
-                g.startPoint = CGPointMake(0, 0);
-                g.endPoint   = CGPointMake(1, 0);
-                [self.layer insertSublayer:g atIndex:0];
-                self.layer.masksToBounds = YES;   // 裁剪到圆角胶囊内（本特效无外阴影，可安全裁剪）
-                _gradientLayer = g;
-                // 连续向左平移一个周期，linear 无限循环 = 舒缓流光（5.5s，更慢更宽、宁静柔和）
-                CABasicAnimation *flow = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
-                flow.fromValue = @0;
-                flow.toValue   = @(-w);
-                flow.duration = 5.5;
-                flow.repeatCount = HUGE_VALF;
-                flow.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
-                [g addAnimation:flow forKey:@"obFlow"];
-                break;
-            }
             case ObackCapsuleEffectFrosted: {        // 毛玻璃：半透明磨砂
                 self.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.5];
                 self.layer.borderWidth = 1.0;
@@ -608,8 +547,7 @@ typedef NS_ENUM(NSInteger, ObackCapsuleEffect) {
         _chevron.lineWidth = 3.0;
         _chevron.lineCap = kCALineCapRound;
         _chevron.lineJoin = kCALineJoinRound;
-        _chevron.strokeColor = (fx == ObackCapsuleEffectNeon) ? glow.CGColor
-                                 : [UIColor colorWithWhite:0.25 alpha:1.0].CGColor;
+        _chevron.strokeColor = [UIColor colorWithWhite:0.25 alpha:1.0].CGColor;
         _chevron.fillColor = nil;
         CGFloat cx = 28, cy = 16;
         UIBezierPath *path = [UIBezierPath bezierPath];
@@ -646,6 +584,7 @@ typedef NS_ENUM(NSInteger, ObackCapsuleEffect) {
     if (!_slime || !_body) return;
     CGFloat p = prog;
     if (p < 0.0) p = 0.0; else if (p > 1.0) p = 1.0;
+    _slimeProgress = p;
     CGFloat e = p * p * (3.0 - 2.0 * p);               // smoothstep：给箭头线宽/淡入用（起步与收尾都柔）
 
     // 【出来的方式（用户定案 ③ 先铺线后弯曲）】
@@ -747,6 +686,37 @@ typedef NS_ENUM(NSInteger, ObackCapsuleEffect) {
     if (!_slime) return;
     if (bias < -1.0) bias = -1.0; else if (bias > 1.0) bias = 1.0;
     _slimeFlowBias = bias;
+}
+
+// 弹回曲线（u = 0→1 归一化时间，返回相对 p0 的倍数）：
+// 就是把液滴原路收回屏幕边缘 —— 跟手拉出来的反过程（鼓包先收、贴边的线后收），ease-out 收尾。
+// 不放大、不额外鼓一下、不回弹；透明度只在最后 15%（已基本收成一条线）才降，过程中不淡出。
+static CGFloat _obSlimeSnapCurve(CGFloat u) {
+    CGFloat t = 1.0 - u;
+    return t * t * t;   // ease-out：起步快、贴边时减速
+}
+
+- (void)slimeSnapBackWithDuration:(NSTimeInterval)dur {
+    if (!_slime || _snapLink) return;
+    _snapP0 = _slimeProgress;   // 从松手那一刻的形状原路收回
+    _snapBias0 = _slimeFlowBias;
+    _snapDur = MAX(0.20, dur);
+    _snapStart = CACurrentMediaTime();
+    _snapLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(_obSnapTick:)];
+    [_snapLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+}
+
+- (void)_obSnapTick:(CADisplayLink *)link {
+    CGFloat u = (CGFloat)((CACurrentMediaTime() - _snapStart) / _snapDur);
+    if (u >= 1.0) {
+        [_snapLink invalidate];   // runloop 释放 link，link 释放 self
+        _snapLink = nil;
+        [self removeFromSuperview];
+        return;
+    }
+    _slimeFlowBias = _snapBias0 * (1.0 - MIN(1.0, u / 0.5));   // 上下流动偏置在前半程归零
+    [self setSlimeProgress:_snapP0 * _obSlimeSnapCurve(u)];
+    self.alpha = (u < 0.85) ? 0.9 : 0.9 * (1.0 - (u - 0.85) / 0.15);
 }
 
 - (void)stopEffectAnimations {
@@ -3377,7 +3347,11 @@ static BOOL _obDiagArenaAllowed(void) {
     [(ObackEdgeIndicator *)ind stopEffectAnimations];   // 停渐变等循环动画，避免与下方淡出动画冲突
     if (!ind) return;
     BOOL slime = [(ObackEdgeIndicator *)ind isSlime];
-    if (committed) {
+    if (committed && slime) {
+        // 液滴提交返回：不放大淡出，改为「弹回」边缘（见 slimeSnapBackWithDuration:），动画结束自行移除
+        ind.transform = CGAffineTransformIdentity;
+        [(ObackEdgeIndicator *)ind slimeSnapBackWithDuration:MAX(0.25, p.duration)];
+    } else if (committed) {
         // 提交返回：放大淡出（液体本身已很大，放大幅度收敛，避免糊成一片白）
         CGFloat endScale = slime ? 1.12 : 1.35;
         // 液滴：放大也要以屏幕边缘为支点，贴边侧始终留在边线上（居中放大会往屏内缩出一条缝）

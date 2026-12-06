@@ -559,8 +559,10 @@ static void obEnsurePrefsObservers(void) {
 + (NSInteger)capsuleEffect {
     NSDictionary *d = [self _mergedPrefs];
     id v = [d objectForKey:@"capsuleEffect"];
-    NSInteger e = v ? [v integerValue] : 0;   // 未设置 → 默认经典
-    if (e < 0 || e > 6) e = 0;
+    // 2026-12-06：只保留 经典(0) / 毛玻璃(4) / 呼吸(5) / 液态液滴(6)，默认液态液滴。
+    // 未设置、已移除的 1/2/3、越界值一律回落液态液滴。
+    NSInteger e = v ? [v integerValue] : 6;
+    if (e != 0 && e != 4 && e != 5 && e != 6) e = 6;
     return e;
 }
 

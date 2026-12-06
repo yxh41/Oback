@@ -1206,17 +1206,22 @@ static UIImage *obImageNamedInBundle(NSString *name, NSBundle *bundle) {
 }
 
 - (NSInteger)_currentEffect {
-    // 优先读跨 App 全局文件（真相源），兜底 NSUserDefaults 域；未设置 → 默认 0（经典）
+    // 优先读跨 App 全局文件（真相源），兜底 NSUserDefaults 域；未设置 → 默认 6（液态液滴）。
+    // 与 tweak 侧 ObackPreferences.capsuleEffect 同口径：已移除的 1/2/3 及越界值显示为液态液滴。
     id v = oback_globalPrefs()[@"capsuleEffect"];
-    if (v) return [v integerValue];
-    NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:@"com.zlhkf.oback"];
-    return [d integerForKey:@"capsuleEffect"];
+    if (!v) {
+        NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:@"com.zlhkf.oback"];
+        v = [d objectForKey:@"capsuleEffect"];
+    }
+    NSInteger e = v ? [v integerValue] : 6;
+    if (e != 0 && e != 4 && e != 5 && e != 6) e = 6;
+    return e;
 }
 
 - (NSArray *)specifiers {
     if (!_specifiers) {
-        _titles = @[@"经典", @"发光", @"霓虹", @"流光渐变", @"毛玻璃", @"呼吸", @"液态液滴"];
-        _values = @[@0, @1, @2, @3, @4, @5, @6];
+        _titles = @[@"液态液滴", @"经典", @"毛玻璃", @"呼吸"];
+        _values = @[@6, @0, @4, @5];
         NSMutableArray *specs = [NSMutableArray array];
 
         PSSpecifier *group = [PSSpecifier preferenceSpecifierNamed:@"胶囊风格"
@@ -1226,7 +1231,7 @@ static UIImage *obImageNamedInBundle(NSString *name, NSBundle *bundle) {
                                                           detail:nil
                                                                cell:PSGroupCell
                                                                edit:nil];
-        [group setProperty:@"选择边缘指示的视觉风格，修改后下一次边缘手势即生效。\n「液态液滴」为 观感：一枚深色细长柳叶形贴在屏幕边缘，随手指从边缘「长」出来 —— 贴边侧平整压在屏幕边线上，外侧向屏内鼓起成饱满叶形，上下两端收成尖，松手即收回。"
+        [group setProperty:@"修改后下一次滑动即生效。液态液滴（默认）是一枚贴在屏幕边缘的深色水滴，随手指从边缘长出来，返回成功后弹回边缘。"
                   forKey:@"footerText"];
         [specs addObject:group];
 

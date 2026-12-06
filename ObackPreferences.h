@@ -28,7 +28,7 @@
                                    // 覆盖 bar.hidden 的自绘返回按钮。比 nav bar 版更严，右上角明确不做。
 + (BOOL)isFallbackBackExcluded;   // key=fallbackBackExcludeApps，默认空：命中 App 内兜底返回视同关闭（只关兜底，不动 Oback 基础返回 / 胶囊 / 其他名单）。
 + (BOOL)diagBannerEnabled;  // 诊断横幅独立隐藏开关（key=diagBanner），默认关；开→每次注入打印 [Oback-diag] 横幅，关→完全静默
-+ (NSInteger)capsuleEffect;        // 胶囊特效（设置面板「胶囊风格」key=capsuleEffect），0=经典，1=发光，2=霓虹，3=流光，4=毛玻璃，5=呼吸
++ (NSInteger)capsuleEffect;        // 胶囊特效（设置面板「胶囊风格」key=capsuleEffect），0=经典，4=毛玻璃，5=呼吸，6=液态液滴（默认；1/2/3 已移除，回落 6）
 // 内部：合并后的偏好字典（全局文件优先 + NSUserDefaults 域兜底），供读取与诊断复用。
 // roothide 下 NSUserDefaults(suiteName:) 的手动写入会落到「设置」App 的 per-app 容器副本，
 // 注入到其它 App 的 tweak 读不到，故合并时全局 plist 文件优先。
