@@ -16,14 +16,6 @@ typedef NS_ENUM(NSInteger, ObackEdge) {
     ObackEdgeRight = 1,  // 右边缘内滑 -> 当前页左移，上一页从右侧探出
 };
 
-// 模态 dismiss 转场转发器：仅在手势触发时注入，保留 App 原有转场，避免干扰其自带 modal 动画。
-// [方案B] 不再创建自定义 ObackAnimator：dismiss 动画交还系统/App 原生（返回 _original 或 nil）。
-@interface ObackTransitioningDelegate : NSObject <UIViewControllerTransitioningDelegate> {
-    BOOL _obReentering;   // 重入守卫：转发期间置位，打断 App delegate ↔ 代理 互递归
-    id   _obOriginalWeak; // [batch1] 原 transitioningDelegate 的零化弱引用存储（访问器见 Tweak.xm）
-}
-@property (nonatomic, assign) id<UIViewControllerTransitioningDelegate> original;
-@end
 
 // 动画/手势参数（可被设置面板实时覆盖）
 @interface ObackParams : NSObject

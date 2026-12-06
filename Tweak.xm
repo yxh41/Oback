@@ -173,87 +173,7 @@ static BOOL oback_shouldBackOff(void) {
 
 #pragma mark - UIViewController transitioning delegate 转发器
 
-// ObackTransitioningDelegate 的 @interface 已移至 ObackTransition.h（Tweak.xm 与 ObackManager.m 共用）
-@implementation ObackTransitioningDelegate
-
-// [batch1] 同 ObackNavDelegate：original 改为零化弱引用，杜绝原 transitioningDelegate 释放后的悬垂转发
-- (id<UIViewControllerTransitioningDelegate>)original { return objc_loadWeak(&_obOriginalWeak); }
-- (void)setOriginal:(id<UIViewControllerTransitioningDelegate>)o { objc_storeWeak(&_obOriginalWeak, o); }
-- (void)dealloc { objc_storeWeak(&_obOriginalWeak, nil); [super dealloc]; }
-
-- (id<UIViewControllerAnimatedTransitioning>)animationControllerForDismissedController:(UIViewController *)dismissed {
-    if (_obReentering) return nil;  // 重入：显式动画选择器也不进 self.original
-    // [方案B] modal dismiss 交还系统/App 原生动画（不再创建自定义 ObackAnimator）；
-    // 普通关闭按钮等系统 dismiss 亦走 App 原生动画。仅透传 App 原有 delegate（保留其自定义 modal 转场）。
-    if (self.original && [self.original respondsToSelector:_cmd]) {
-        id r = nil;
-        _obReentering = YES;
-        @try {
-            r = [self.original animationControllerForDismissedController:dismissed];
-        } @finally {
-            _obReentering = NO;
-        }
-        return r;
-    }
-    return nil;
-}
-
-- (id<UIViewControllerInteractiveTransitioning>)interactionControllerForDismissal:(id<UIViewControllerAnimatedTransitioning>)animator {
-    if (_obReentering) return nil;  // 重入：同上
-    // [方案B] modal dismiss 退化为原生 dismiss（非交互，不可中途取消），不返回自定义交互控制器
-    if (self.original && [self.original respondsToSelector:_cmd]) {
-        id r = nil;
-        _obReentering = YES;
-        @try {
-            r = [self.original interactionControllerForDismissal:animator];
-        } @finally {
-            _obReentering = NO;
-        }
-        return r;
-    }
-    return nil;
-}
-
-// [防重入] 同 ObackNavDelegate：未显式实现的消息经 forwardInvocation 转发，转发期间置 _obReentering，
-// 打断 App delegate ↔ 代理 互递归（抖音等 App 实测触发）。
-- (id)forwardingTargetForSelector:(SEL)sel {
-    return nil;
-}
-
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel {
-    NSMethodSignature *sig = nil;
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wobjc-method-access"
-    sig = [super methodSignatureForSelector:sel];
-#pragma clang diagnostic pop
-    if (sig) return sig;
-    return self.original ? [(id)self.original methodSignatureForSelector:sel] : nil;
-}
-
-- (void)forwardInvocation:(NSInvocation *)invocation {
-    SEL sel = invocation.selector;
-    if (_obReentering) { _obZeroInvocationReturn(invocation); return; }
-    if (self.original && [self.original respondsToSelector:sel]) {
-        _obReentering = YES;
-        @try {
-            [invocation invokeWithTarget:self.original];
-        } @finally {
-            _obReentering = NO;
-        }
-    } else {
-        _obZeroInvocationReturn(invocation);
-    }
-}
-
-- (BOOL)respondsToSelector:(SEL)sel {
-    if (sel == @selector(animationControllerForDismissedController:) ||
-        sel == @selector(interactionControllerForDismissal:))
-        return YES;
-    if (_obReentering) return NO;
-    return self.original ? [self.original respondsToSelector:sel] : [super respondsToSelector:sel];
-}
-
-@end
+// [batch3] ObackTransitioningDelegate 已移除（纯透传、且会永久替换弹窗的 transitioningDelegate）
 
 #pragma mark - Hook
 
@@ -327,6 +247,9 @@ static BOOL oback_shouldBackOff(void) {
     // 几乎必调，作为兜底挂载点（幂等：已挂过则 _attachNavPanToNav 直接 return）。此处只挂 pan +
     // 关原生 interactivePop，不做全窗口链接（layout 调用频次高，链接已在 viewDidAppear / windowBecameKey
     // 各跑一次，且晚到 scrollView 由 shouldBegin 精准补链）。
+    // [batch3] 已挂过 pan 直接返回：layout 调用极频繁（滚动、旋转、键盘），挂载在 viewDidLoad/viewDidAppear/
+    // windowBecameKey 已覆盖；原生 ipg 的再禁用由 shouldBegin 起滑时即时执行，这里不必每次布局都跑偏好判定。
+    if ([[ObackManager shared] _obNavHasObackPans:self]) return;
     if (![ObackPreferences isAllowed] || oback_shouldBackOff()) return;
     if (self.view.window) {
         [[ObackManager shared] _attachNavPanToNav:self win:self.view.window];

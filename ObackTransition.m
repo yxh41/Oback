@@ -5,7 +5,7 @@
 // [方案B] 自定义转场(ObackAnimator / ObackInteractiveTransition / OBApplyParallax / applyShadowTo:)已整体移除：
 //   - 左缘 nav pop 走系统原生交互转场(方案A，handleNavigationTransition:)
 //   - 右缘走 rightSimplePop 非交互 pop（松手提交才 popViewControllerAnimated:）
-//   - modal dismiss 交还系统/App 原生动画（ObackTransitioningDelegate 仅作透传）
+//   - modal dismiss 交还系统/App 原生动画（[batch3] 不再注入任何 transitioningDelegate）
 // 仅保留 ObackParams（设置面板参数载体）。
 
 @implementation ObackParams

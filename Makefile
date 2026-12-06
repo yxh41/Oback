@@ -28,6 +28,7 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 SUBPROJECTS = Preferences
 include $(THEOS_MAKE_PATH)/aggregate.mk
 
-# 安装后重新加载 backboardd，让所有 App 重新注入
+# [batch3] 安装后只重启「设置」（刷新偏好面板），不再 killall -9 backboardd（等同注销重启，打断正在用的所有 App）。
+# tweak 只注入 App 进程：新启动的 App 自动生效，已在运行的 App 上滑杀掉重开即可。
 after-install::
-	install.exec "killall -9 backboardd" 2>/dev/null || true
+	install.exec "killall -9 Preferences" 2>/dev/null || true

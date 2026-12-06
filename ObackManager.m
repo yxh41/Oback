@@ -64,7 +64,7 @@
 // [构建标记] 人工标签写在这里，**commit 短哈希由 CI 自动追加**（.github/workflows/build.yml 的
 // "Patch package version with git hash" 步骤会把本行改写成 @"<标签>+<短哈希>"），故不必手改哈希。
 // 日志开启时打印，用于一锤定音确认装的是哪个代码版本（解决"装的是不是最新"的争议）。
-#define OBACK_BUILD_TAG @"batch2"
+#define OBACK_BUILD_TAG @"batch3"
 
 // [v11] 内存 ring buffer：OBLog 同步写入，供「App 内弹窗看日志」用，彻底绕开 roothide 沙盒文件隔离
 // （App 进程写 /var/mobile/*.log 实际落在自身容器，Filza/设置面板读的是另一容器视图，导致日志时有时无）。
@@ -135,7 +135,11 @@ void OBLog(NSString *fmt, ...) {
     }
     // [2026-08-26 T3] 日志文件 >1MB 自动截断，防无限增长（此前该上限只活在已退役的自愈器 trace 里）。
     // 截断放在写盘前，确保本函数所有落盘（含下方开关分隔行）都进有界文件。
-    {
+    // [batch3] 每 64 行才 stat 一次文件大小（旧实现每行都 attributesOfItemAtPath，开日志时热路径多一次文件系统调用）。
+    // 上限因此最多超出 64 行，可忽略。
+    static NSUInteger __obLogLinesSinceCheck = 64;
+    if (++__obLogLinesSinceCheck >= 64) {
+        __obLogLinesSinceCheck = 0;
         NSFileManager *cfm = [NSFileManager defaultManager];
         NSDictionary *cattrs = [cfm attributesOfItemAtPath:OBLogPath() error:nil];
         if (cattrs && [cattrs fileSize] > (1024ULL * 1024ULL)) {
@@ -326,7 +330,6 @@ static BOOL _obTouchInFlight(void) {
 @end
 
 static void *kAttachedKey = &kAttachedKey;
-static void *kObackTDKey = &kObackTDKey;   // 让被 dismiss 的 VC 自己 retain 其 transition 转发器，避免野指针
 void *kPanKey = &kPanKey;                  // 暴露给 Tweak.xm：window 上挂载的 Oback 边缘 pan（NSArray，左/右各一，用于让原生 interactivePop 失败于它们）
 static void *kPanKindKey = &kPanKindKey;    // 标记 pan 种类：@"nav"(挂在 nav.view 驱动 nav pop) / @"modal"(挂在 window 驱动 modal dismiss)
 static void *kNavPansKey = &kNavPansKey;    // 挂在某个 UINavigationController 上的 Oback 边缘 pan（NSArray），用于幂等去重
@@ -1656,6 +1659,12 @@ static void *kObackDisabledIpgKey = &kObackDisabledIpgKey;
     return YES;
 }
 
+- (BOOL)_obNavHasObackPans:(UINavigationController *)nav {
+    if (!nav) return NO;
+    NSArray *existing = objc_getAssociatedObject(nav, kNavPansKey);
+    return [existing isKindOfClass:[NSArray class]] && existing.count >= 1;
+}
+
 - (void)_obApplyNativePopPolicyForNav:(UINavigationController *)nav {
     if (!nav) return;
     UIGestureRecognizer *ipg = nav.interactivePopGestureRecognizer;
@@ -2010,10 +2019,8 @@ static void *kObackDisabledIpgKey = &kObackDisabledIpgKey;
               (unsigned long)nav.viewControllers.count, top.presentingViewController != nil,
               self.currentParallaxToView);
     }
-    if (p.hapticEnabled) {
-        UIImpactFeedbackGenerator *g = [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] autorelease];
-        [g impactOccurred];
-    }
+    // [batch3] 触感已移到 beginTransition（手势真正 Began 才震）：shouldBegin=YES 但随后被系统/对手抢走、
+    // 或纵向为主导致 Failed 时，旧实现会「空震」一下却没有返回。胶囊仍在此处显示（见下方注释，左缘被抢时的可见反馈）。
     // 轻量精准补链（替代原先每次手势全树遍历 _linkNavPopGesturesInWindow:，根除起点卡顿）：
     // 仅让「触摸点正下方的 scrollView」失败于本次 pan（O(depth) 命中测试，几乎零成本），
     // 覆盖「push 后才出现的列表」这类晚到 scrollView。全窗口级的禁用原生 interactivePop /
@@ -2139,6 +2146,11 @@ static void *kObackDisabledIpgKey = &kObackDisabledIpgKey;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(dismissIndicatorSafety) object:nil];
 
     self.interacting = YES;
+    // [batch3] 触感反馈：只在手势真正进入 Began（已确认由 Oback 接管）时触发，杜绝 shouldBegin 后被抢走的空震
+    if ([ObackPreferences params].hapticEnabled) {
+        UIImpactFeedbackGenerator *hg = [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] autorelease];
+        [hg impactOccurred];
+    }
     // [A' 接管即独占] 确认接管（手势 Began）后立即压制 App 自带的返回手势（QQ 全屏 NTPushPopLib 等），
     // 本次手势期间由 Oback 独占返回；松手/取消后自动恢复。默认关（面板「接管即独占」），关时本行为空操作。
     [self _suppressOpponentPansForPan:pan];
@@ -2227,17 +2239,8 @@ static void *kObackDisabledIpgKey = &kObackDisabledIpgKey;
         // 绝不碰底层 presenting(toView)（黑屏根因），也不加深遮罩（避免已可见背景闪暗）。
         OBLog(@"beginTransition: dismiss modal (方案B: 手势驱动视差, 只移 sheet 不碰 presenting)");
         self.currentParallaxToView = NO;
-        id existing = top.transitioningDelegate;
-        ObackTransitioningDelegate *td = nil;
-        if ([existing isKindOfClass:[ObackTransitioningDelegate class]]) {
-            td = (ObackTransitioningDelegate *)existing;
-        } else {
-            td = [[[ObackTransitioningDelegate alloc] init] autorelease];
-            td.original = existing;
-            top.transitioningDelegate = td;
-        }
-        objc_setAssociatedObject(top, kObackTDKey, td, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        self.currentTD = td;
+        // [batch3] 移除 ObackTransitioningDelegate 注入：方案B 起它已是纯透传（动画/交互控制器都原样返回 App 的），
+        // 却会永久替换被 dismiss VC 的 transitioningDelegate（手势取消后弹窗仍在，且从不还原）。直接用 App 自己的即可。
         [top dismissViewControllerAnimated:YES completion:nil];
     }
 }
@@ -2557,8 +2560,6 @@ shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
     }
 
     // ===== 以下为 modal dismiss 路径（方案B：交还系统/App 原生 dismiss，非交互，不可中途取消）=====
-    // 注：这里不释放 currentTD —— 弹窗若 cancel 仍 present，其 transitioningDelegate(assign)
-    // 仍指向该 td；释放会留下野指针。td 的生命周期由被 dismiss 的 VC 关联对象保证（见 beginTransition）。
     if (!_transitionTriggered && commit) {
         // 快滑但几乎无净位移（手势 Began→Ended 之间无有效横向移动，p 从未 >0.001），
         // 交互转场未启动；但速度已达提交阈值(commit=1) → 用户意图明确"一滑即回"。
@@ -3738,10 +3739,8 @@ static BOOL _obDiagArenaAllowed(void) {
     self.currentEdge = ObackEdgeLeft;
     self.currentParallaxToView = NO;   // 不启动任何系统/自定义转场（目标是「点控件」或「网页后退」，无跟手语义）
     self.rightSimplePop = YES;         // 复用右缘「松手提交」机制：updateTransition 只跟手胶囊，松手才生效
-    if (p.hapticEnabled) {
-        UIImpactFeedbackGenerator *g = [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] autorelease];
-        [g impactOccurred];
-    }
+    // [batch3] 触感已移到 beginTransition（手势真正 Began 才震）：shouldBegin=YES 但随后被系统/对手抢走、
+    // 或纵向为主导致 Failed 时，旧实现会「空震」一下却没有返回。胶囊仍在此处显示（见下方注释，左缘被抢时的可见反馈）。
     if (!_indicator) [self showIndicatorWithEdge:ObackEdgeLeft atPoint:loc inWindow:win];
     // 与正常路径同一套「轻量精准补链」：让触摸点正下方的 scrollView 失败于本次 pan
     UIScrollView *fsv = [self scrollViewAtPoint:loc inView:win];
